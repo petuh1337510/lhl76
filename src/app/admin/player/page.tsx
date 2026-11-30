@@ -178,7 +178,7 @@ export default function PlayerAdmin() {
     { icon: "pin", label: "Страна / место рождения", value: [player.country, player.birthPlace].filter(Boolean).join(" · ") || "—" },
     { icon: "shirt", label: "Хват", value: player.stickHand || "—" },
     { icon: "ruler", label: "Рост / вес", value: `${player.heightCm || "—"} см · ${player.weightKg || "—"} кг` },
-    { icon: "hash", label: "Базовый номер", value: player.baseNumber ? `№ ${player.baseNumber}` : "—" },
+    { icon: "hash", label: "Базовый номер", value: player.baseNumber ? `# ${player.baseNumber}` : "—" },
     { icon: "star", label: "Рейтинг", value: player.rating || "—" },
   ];
   return <main className="adminShell adminPlayer"><section className={`adminContent divisionPage ${styles.profile}`}>

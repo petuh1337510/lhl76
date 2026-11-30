@@ -28,7 +28,7 @@ const matchStatusLabels: Record<string, string> = {
 const jerseyOrder = new Intl.Collator("ru", { numeric: true });
 
 function eventPlayerLabel(row: RosterPlayer, number: string) {
-  return `${number ? `№${number} · ` : ""}${row.player.lastName} ${row.player.firstName}`;
+  return `${number ? `#${number} · ` : ""}${row.player.lastName} ${row.player.firstName}`;
 }
 
 function MatchPanel({ tab, active, children }: { tab: MatchTab; active: MatchTab; children: ReactNode }) {

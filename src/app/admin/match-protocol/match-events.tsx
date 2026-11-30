@@ -90,7 +90,7 @@ export function MatchEventTables({ teams, filter, goals, penalties, disabled, pl
   const playerBadge = (teamId: string, playerId?: string) => {
     if (!playerId) return <span className={styles.emptyValue}>—</span>;
     const { name, number } = player(teamId, playerId);
-    return <span className={styles.player} title={number ? `№ ${number} · ${name}` : name} aria-label={number ? `№ ${number}, ${name}` : name}>
+    return <span className={styles.player} title={number ? `# ${number} · ${name}` : name} aria-label={number ? `# ${number}, ${name}` : name}>
       <EventIcon name="player" />{number || name}
     </span>;
   };

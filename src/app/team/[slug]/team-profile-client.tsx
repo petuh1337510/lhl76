@@ -125,7 +125,7 @@ export function TeamProfileClient({ team }: { team: TeamProfileData }) {
                   src={player.photoUrl || FALLBACK_PHOTO}
                   alt={`Фотография игрока ${player.lastName} ${player.firstName}`}
                 />
-                <em>№ {player.number}</em>
+                <em># {player.number}</em>
                 {player.leadership && (
                   <b
                     className="rosterLeadership"

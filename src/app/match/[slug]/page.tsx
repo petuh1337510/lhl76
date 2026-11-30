@@ -137,7 +137,7 @@ function Roster({
                     <span>
                       <strong>{player.name}</strong>
                       <small className="publicRosterMeta">
-                        <b>№{player.number}</b>
+                        <b>#{player.number}</b>
                         <span>Рейтинг: <b>{player.qualification}</b></span>
                       </small>
                     </span>
@@ -181,7 +181,7 @@ function MatchStatistics({
             <MatchPlayerLink className="matchPlayerStatRow" slug={player.slug} key={player.id}>
               <span>
                 <i><PublicImage width={240} height={320} sizes="240px" src={player.photoUrl || "/images/player-placeholder.svg"} alt="" /></i>
-                <em>№{player.number}</em>
+                <em>#{player.number}</em>
                 <strong>{player.name}</strong>
               </span>
               <b>{player.goals}</b>
@@ -473,7 +473,7 @@ export default async function MatchPage({
                                 ) : (
                                   event.playerName || eventLabel(event.type)
                                 )}
-                                {player?.number ? <small>№{player.number}</small> : null}
+                                {player?.number ? <small>#{player.number}</small> : null}
                               </b>
                               <span>
                                 {event.detail ? renderEventDetail(event.detail) : event.teamName}

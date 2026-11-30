@@ -38,7 +38,7 @@ function useRosterRows(entry: RosterTeam, numbers: Record<string, string>, query
   const sorted = useMemo(() => [...entry.roster].sort((a, b) =>
     positionOf(a).rank - positionOf(b).rank || nameOf(a).localeCompare(nameOf(b), "ru")), [entry.roster]);
   const normalize = (value: string) => value.toLocaleLowerCase("ru").replaceAll("ё", "е");
-  const search = normalize(query).trim().replace(/^№\s*/, "").split(/\s+/).filter(Boolean);
+  const search = normalize(query).trim().replace(/^[#№]\s*/, "").split(/\s+/).filter(Boolean);
   return sorted.filter(row => {
     const name = normalize(nameOf(row));
     return search.every(word => /^\d+$/.test(word) ? matchJerseyNumber(row, numbers) === word : name.includes(word));
@@ -86,7 +86,7 @@ export function MatchRosterCard({ entry, selected, numbers, onEdit }: RosterProp
     <RosterSearch team={entry.team.name} query={query} onChange={setQuery} />
     {rows.length ? <div className={styles.rosterTableWrap} tabIndex={0} role="region" aria-label={`Игроки: ${entry.team.name}`}>
       <table className={styles.rosterTable}>
-        <thead><tr><th scope="col">№</th><th scope="col">Фото и ФИО</th><th scope="col">Амплуа</th><th scope="col">К/А</th><th scope="col">Фактически<br />играл</th></tr></thead>
+        <thead><tr><th scope="col">#</th><th scope="col">Фото и ФИО</th><th scope="col">Амплуа</th><th scope="col">К/А</th><th scope="col">Фактически<br />играл</th></tr></thead>
         <tbody>{rows.map(row => <tr key={row.id}>
           <td>{matchJerseyNumber(row, numbers) || "—"}</td>
           <td><PlayerIdentity row={row} /></td>
@@ -130,7 +130,7 @@ export function MatchRosterEditor({ entry, selected, numbers, activeSuspension, 
       {error && <p className="formError" role="alert">{error}</p>}
       {rows.length ? <div className={`${styles.rosterTableWrap} ${styles.editorList}`}>
         <table className={`${styles.rosterTable} ${styles.editorTable}`}>
-          <thead><tr><th scope="col">№</th><th scope="col">Фото и ФИО</th><th scope="col">Амплуа</th><th scope="col">К/А</th></tr></thead>
+          <thead><tr><th scope="col">#</th><th scope="col">Фото и ФИО</th><th scope="col">Амплуа</th><th scope="col">К/А</th></tr></thead>
           <tbody>{rows.map(row => {
             const checked = chosen.has(row.id);
             const suspension = activeSuspension(row);

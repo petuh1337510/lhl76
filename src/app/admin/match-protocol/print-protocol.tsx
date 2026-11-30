@@ -169,7 +169,7 @@ function ProtocolSheet({ data, printCopy = false }: { data: Props; printCopy?: b
     </header>
 
     <table className={styles.metadata}><tbody>
-      <tr><th scope="row">Вид соревнований</th><td>{match.division.competition.name}</td><th scope="row">Дата</th><td>{date}</td><th scope="row">Игра №</th><td>{details.gameNumber}</td></tr>
+      <tr><th scope="row">Вид соревнований</th><td>{match.division.competition.name}</td><th scope="row">Дата</th><td>{date}</td><th scope="row">Игра #</th><td>{details.gameNumber}</td></tr>
       <tr><th scope="row">Место проведения</th><td>{venue}</td><th scope="row">Время</th><td>{scheduledTime}</td><th scope="row">Зрители</th><td>{details.spectators}</td></tr>
     </tbody></table>
 
@@ -177,7 +177,7 @@ function ProtocolSheet({ data, printCopy = false }: { data: Props; printCopy?: b
       <colgroup>{teams.flatMap((_, side) => [8, 69, 9, 7, 7].map((width, index) => <col key={side * 5 + index} style={{ width: `${width / 2}%` }} />))}</colgroup>
       <thead>
         <tr>{teams.map((team, side) => <th key={team.id} colSpan={5} scope="colgroup">«{sides[side]}» {teamName(team)}</th>)}</tr>
-        <tr>{teams.flatMap((team) => ["№", "Фамилия, имя", "К/А", "Пз", "Иг"].map(label => <th key={team.id + label} scope="col">{label}</th>))}</tr>
+        <tr>{teams.flatMap((team) => ["#", "Фамилия, имя", "К/А", "Пз", "Иг"].map(label => <th key={team.id + label} scope="col">{label}</th>))}</tr>
       </thead>
       <tbody>{formRows(25, ...participants.map(rows => rows.length)).map(index => <tr key={index}>
         {participants.map((rows, side) => {
@@ -194,7 +194,7 @@ function ProtocolSheet({ data, printCopy = false }: { data: Props; printCopy?: b
         <col key={side + index} style={{ width: `${width / 2}%` }} />))}</colgroup>
       <thead>
         <tr>{sides.flatMap(side => [<th key={side + "g"} colSpan={6} scope="colgroup">Взятие ворот «{side}»</th>, <th key={side + "p"} colSpan={5} scope="colgroup">Удаления «{side}»</th>])}</tr>
-        <tr>{sides.flatMap(side => ["№", "Время", "Г", "П", "П", "ИС", "№", "Мин", "Пр.", "Нач.", "Окон."].map((label, index) => <th key={side + index} scope="col">{label}</th>))}</tr>
+        <tr>{sides.flatMap(side => ["#", "Время", "Г", "П", "П", "ИС", "#", "Мин", "Пр.", "Нач.", "Окон."].map((label, index) => <th key={side + index} scope="col">{label}</th>))}</tr>
       </thead>
       <tbody>{formRows(17, ...goals.map(rows => rows.length), ...penalties.map(rows => rows.length)).map(index => <tr key={index}>
         {sides.map((_, side) => {
@@ -239,7 +239,7 @@ function ProtocolSheet({ data, printCopy = false }: { data: Props; printCopy?: b
           })}</tbody>
         </table>
       </div>
-      <table><thead><tr><th colSpan={4}>Броски, определяющие победителя</th></tr><tr><th>№</th><th>Ком.</th><th>Игрок / вратарь</th><th>Результат</th></tr></thead>
+      <table><thead><tr><th colSpan={4}>Броски, определяющие победителя</th></tr><tr><th>#</th><th>Ком.</th><th>Игрок / вратарь</th><th>Результат</th></tr></thead>
         <tbody>{formRows(8, shootouts.length).map(index => {
           const shot = shootouts[index];
           const side = shot?.teamEntryId === teams[0].id ? 0 : 1;
