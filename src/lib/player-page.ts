@@ -35,7 +35,7 @@ export type PlayerHistoryRow = {
 };
 
 export type PlayerPageData = {
-  player: { slug: string; name: string; firstName: string; lastName: string; patronymic: string | null; birthDate: string | null; country: string | null; birthPlace: string | null; position: string; stickHand: string | null; heightCm: number | null; weightKg: number | null; photoUrl: string | null; rating: string };
+  player: { slug: string; name: string; firstName: string; lastName: string; patronymic: string | null; baseNumber: string | null; birthDate: string | null; country: string | null; birthPlace: string | null; position: string; stickHand: string | null; heightCm: number | null; weightKg: number | null; photoUrl: string | null; rating: string };
   current: PlayerHistoryRow | null;
   history: PlayerHistoryRow[];
   totals: Pick<PlayerHistoryRow, "games" | "goals" | "assists" | "points" | "penalty" | "goalieGames" | "goalieSeconds" | "shotsAgainst" | "goalieGoalsAgainst" | "saves" | "shutouts" | "savePercentage" | "goalsAgainstAverage">;
@@ -116,6 +116,7 @@ export async function getPlayerPage(slug: string): Promise<PlayerPageData | null
       firstName: player.firstName,
       lastName: player.lastName,
       patronymic: player.patronymic,
+      baseNumber: player.baseNumber?.trim() || null,
       birthDate: player.birthDate?.toISOString() ?? null,
       country: player.country,
       birthPlace: player.birthPlace,

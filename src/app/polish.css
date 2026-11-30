@@ -581,7 +581,8 @@ html,body{max-width:100%;overflow-x:clip}
 .playerPublic .playerIdentity{margin-top:18px}
 .playerPublic .playerIdentity>i{width:99px;height:130px;flex:0 0 99px;border:0;border-radius:8px;background:#e8eef4!important}
 .playerPublic .playerIdentity>i img{object-fit:cover!important;object-position:50% 18%!important}
-.playerPublic .playerIdentity h1{margin:8px 0 0;font-size:clamp(32px,3.4vw,52px);line-height:.95;letter-spacing:-1.6px;white-space:nowrap}
+.playerPublic .playerIdentity h1{margin:8px 0 0;font-size:clamp(32px,3.4vw,52px);line-height:.95;letter-spacing:-1.6px;overflow-wrap:anywhere}
+.playerPublic .playerIdentity h1 .playerBaseNumber{color:#abc2d9;font:inherit;font-size:.72em;font-weight:700;letter-spacing:normal;white-space:nowrap}
 .playerGivenName{margin:0;color:#d6e3ef;font-size:24px;font-weight:650;line-height:1.2;letter-spacing:-.2px}
 .playerHeroDetails{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));max-width:920px;margin-top:23px;border:1px solid #ffffff24;border-radius:13px;overflow:hidden;background:#061a34a8}
 .playerHeroDetails>div{display:grid;gap:4px;min-height:61px;padding:11px 14px;border-right:1px solid #ffffff1c;border-bottom:1px solid #ffffff1c}
@@ -614,7 +615,7 @@ html,body{max-width:100%;overflow-x:clip}
 .playerHistoryTeam>i img{width:80%;height:80%;object-fit:contain!important;object-position:center!important}
 .playerHistoryTeam>span{display:block;min-width:0}
 .playerHistoryTeam small{margin-top:5px!important;font-size:11px!important;font-weight:600}
-@media(max-width:750px){.playerPublic .playerIdentity>i{width:82px;height:108px;flex-basis:82px;border-radius:8px}.playerPublic .playerIdentity h1{font-size:clamp(22px,6vw,32px);white-space:normal}.playerHeroDetails{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:19px}.playerHeroDetails>div:nth-child(4n){border-right:1px solid #ffffff1c}.playerHeroDetails>div:nth-child(2n){border-right:0}.playerCareerStats{max-width:none}.playerCareerStats .playerStats{max-width:none}.playerHistoryTeam>i{width:40px;height:40px;flex-basis:40px}}
+@media(max-width:750px){.playerPublic .playerIdentity>i{width:82px;height:108px;flex-basis:82px;border-radius:8px}.playerPublic .playerIdentity h1{font-size:clamp(22px,6vw,32px)}.playerHeroDetails{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:19px}.playerHeroDetails>div:nth-child(4n){border-right:1px solid #ffffff1c}.playerHeroDetails>div:nth-child(2n){border-right:0}.playerCareerStats{max-width:none}.playerCareerStats .playerStats{max-width:none}.playerHistoryTeam>i{width:40px;height:40px;flex-basis:40px}}
 .publicRosterPlayer>span{align-self:center;gap:7px}
 .publicRosterPlayer .publicRosterMeta{
   display:flex!important;

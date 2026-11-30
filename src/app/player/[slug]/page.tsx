@@ -124,7 +124,10 @@ export default async function PlayerPage({
                 ? `${current.seasonName} · ${current.competitionName} · ${current.teamName}`
                 : "ПРОФИЛЬ ИГРОКА"}
             </span>
-            <h1>{player.name}</h1>
+            <h1>
+              {player.name}
+              {player.baseNumber && <> <span className="playerBaseNumber">#{player.baseNumber}</span></>}
+            </h1>
           </div>
         </div>
 
