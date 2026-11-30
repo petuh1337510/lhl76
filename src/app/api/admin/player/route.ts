@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import {editVersion,nextEditVersion} from '@/lib/edit-version';
 import { getPlayerSuspensionStates } from "@/lib/player-suspensions";
 import { deleteAdminCard } from "@/lib/admin-card-deletion";
+import { formatBirthDateInput } from "@/lib/player-birth-date";
 
 function serialize(player: any, activeSuspensions: any[] = []) {
   return {
@@ -14,7 +15,7 @@ function serialize(player: any, activeSuspensions: any[] = []) {
     lastName: player.lastName,
     patronymic: player.patronymic ?? "",
     nativeName: player.nativeName ?? "",
-    birthDate: player.birthDate ? player.birthDate.toISOString().slice(0, 10) : "",
+    birthDate: formatBirthDateInput(player.birthDate),
     country: player.country ?? "",
     birthPlace: player.birthPlace ?? "",
     position: player.position ?? "",

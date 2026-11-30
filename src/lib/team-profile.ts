@@ -2,6 +2,7 @@ import "server-only";
 
 import { prisma } from "@/lib/prisma";
 import { getPlayerSuspensionStates } from "@/lib/player-suspensions";
+import { birthDateTimeZone } from "@/lib/player-birth-date";
 
 export type TeamProfilePlayer = {
   id: string;
@@ -87,7 +88,7 @@ const TEAM_SLUG_ALIASES: Record<string, string> = {
 
 const dateOnly = (value: Date | null) =>
   value
-    ? new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Moscow" }).format(
+    ? new Intl.DateTimeFormat("ru-RU", { timeZone: birthDateTimeZone }).format(
         value,
       )
     : "—";

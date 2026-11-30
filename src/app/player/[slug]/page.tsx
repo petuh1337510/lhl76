@@ -5,6 +5,7 @@ import { PublicReturnLink } from "@/components/public-return-link";
 import { notFound } from "next/navigation";
 import { PublicSiteHeader } from "@/components/public-site-header";
 import { getPlayerPage, type PlayerHistoryRow } from "@/lib/player-page";
+import { birthDateTimeZone } from "@/lib/player-birth-date";
 
 function formatBirthDate(value: string | null) {
   if (!value) return "Не указана";
@@ -12,7 +13,7 @@ function formatBirthDate(value: string | null) {
     day: "2-digit",
     month: "long",
     year: "numeric",
-    timeZone: "Europe/Moscow",
+    timeZone: birthDateTimeZone,
   }).format(new Date(value));
 }
 
