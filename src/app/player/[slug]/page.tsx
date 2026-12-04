@@ -48,7 +48,7 @@ function PlayerHistorySection({
         <div className={`playerHistory${isGoalkeeper && !hasGoalkeeperStats ? " goalkeeper" : hasGoalkeeperStats ? " goalkeeperDetailed" : ""}`}>
           <div>
             <span>СЕЗОН</span><span>КОМАНДА · СОРЕВНОВАНИЕ</span>
-            <span>И</span>
+            <span title={isGoalkeeper ? "Игры в воротах" : "Сыграно матчей"}>И</span>
             {hasGoalkeeperStats && <><span>МИН</span><span>БР</span><span>ПШ</span><span>%ОБ</span><span>КН</span><span title="Сухие матчи">СМ</span></>}
             {!isGoalkeeper && <><span>Г</span><span>А</span><span>ШТР</span><span>О</span></>}
           </div>
@@ -71,7 +71,7 @@ function PlayerHistorySection({
                   <small>{row.competitionName} · {row.divisionName}</small>
                 </span>
               </strong>
-              <span>{row.games}</span>
+              <span>{isGoalkeeper ? row.goalieGames || "—" : row.games}</span>
               {hasGoalkeeperStats && <>
                 <span>{row.goalieGames ? Math.floor(row.goalieSeconds / 60) : "—"}</span>
                 <span>{row.goalieGames ? row.shotsAgainst ?? "—" : "—"}</span>
@@ -152,9 +152,12 @@ export default async function PlayerPage({
         </section>}
 
         <div className="playerCareerStats">
-          <span>{hasGoalkeeperStats ? "СТАТИСТИКА ВРАТАРЯ В ЛХЛ-76" : isGoalkeeper ? "УЧАСТИЕ В МАТЧАХ ЛХЛ-76" : "ОБЩАЯ СТАТИСТИКА В ЛХЛ-76"}</span>
+          <span>{isGoalkeeper ? "СТАТИСТИКА ВРАТАРЯ В ЛХЛ-76" : "ОБЩАЯ СТАТИСТИКА В ЛХЛ-76"}</span>
           <div className={`playerStats${hasGoalkeeperStats ? " goalkeeperDetailed" : isGoalkeeper ? " goalkeeper" : ""}`}>
-            <article><b>{totals.games}</b><small>игр</small></article>
+            <article>
+              <b>{isGoalkeeper ? totals.goalieGames || "—" : totals.games}</b>
+              <small>{isGoalkeeper ? "игр в воротах" : "игр"}</small>
+            </article>
             {hasGoalkeeperStats && <>
               <article><b>{Math.floor(totals.goalieSeconds / 60)}</b><small>минут</small></article>
               <article><b>{totals.shotsAgainst ?? "—"}</b><small>бросков</small></article>
