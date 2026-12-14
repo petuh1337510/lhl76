@@ -5,7 +5,7 @@ import { formatGoalDifference } from "@/lib/format-goal-difference";
 import { UiIcon } from "@/components/ui-icon";
 import { PlayoffBracket } from '@/components/playoff-bracket';
 import { StatisticsOverview } from "@/components/statistics-overview";
-import { statisticsCategories, isDefender } from "@/lib/statistics-categories";
+import { statisticsCategories, goalieRankingMinGames, isDefender, isEligibleForGoalieRanking } from "@/lib/statistics-categories";
 import { CalendarMatchCard } from "@/components/calendar-match-card";
 import calendarStyles from "@/components/calendar-match-card.module.css";
 
@@ -97,7 +97,7 @@ export function DivisionPageClient({ data }: { data: DivisionPageData }) {
   const sortedStatistics = useMemo(() => {
     const statistics = data.statistics.filter((player) =>
       statView === "goalkeepers"
-        ? player.isGoalkeeper && (category?.metric !== "shutouts" || (player.shutouts ?? 0) > 0)
+        ? isEligibleForGoalieRanking(player) && (category?.metric !== "shutouts" || (player.shutouts ?? 0) > 0)
         : !player.isGoalkeeper && (category?.group !== "defenders" || isDefender(player.position)),
     );
     const value = (player: (typeof statistics)[number]) =>
@@ -342,6 +342,7 @@ export function DivisionPageClient({ data }: { data: DivisionPageData }) {
                 <h2>
                   {category?.title || data.division.name} · сезон {data.season.name}
                 </h2>
+                {statView === "goalkeepers" && <p>Для участия в рейтинге нужно сыграть в воротах не менее {goalieRankingMinGames} матчей.</p>}
                 {category?.metric === "shutouts" && <p>55 минут или больше в одном матче без пропущенных шайб.</p>}
               </div>
               <div className="statisticsMode">
@@ -417,7 +418,7 @@ export function DivisionPageClient({ data }: { data: DivisionPageData }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {!visibleStatistics.length && <tr><td colSpan={statView === "skaters" ? 8 : 11}>{category?.metric === "shutouts" ? "Пока нет подтверждённых сухих матчей." : "Статистика пока не заполнена."}</td></tr>}
+                  {!visibleStatistics.length && <tr><td colSpan={statView === "skaters" ? 8 : 11}>{statView === "goalkeepers" ? "Пока нет результатов для рейтинга." : "Статистика пока не заполнена."}</td></tr>}
                   {visibleStatistics.map((player, index) => (
                     <tr key={player.key}>
                       <td>{(statPage - 1) * statPageSize + index + 1}</td>

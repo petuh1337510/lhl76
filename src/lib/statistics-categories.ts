@@ -1,5 +1,11 @@
 import type { DivisionPlayerStatistic } from "./division-page";
 
+export const goalieRankingMinGames = 3;
+
+export function isEligibleForGoalieRanking(player: DivisionPlayerStatistic) {
+  return player.isGoalkeeper && player.goalieGames >= goalieRankingMinGames;
+}
+
 export const statisticsCategories = [
   { id: "scorers", title: "Бомбардиры", metric: "points", unit: "Очки", group: "skaters" },
   { id: "snipers", title: "Снайперы", metric: "goals", unit: "Шайбы", group: "skaters" },
@@ -18,8 +24,9 @@ export function isDefender(position: string) {
 export function categoryPlayers(players: DivisionPlayerStatistic[], category: StatisticsCategory) {
   const metric = category.metric;
   return players.filter(player => {
-    if (metric === "shutouts") return player.isGoalkeeper && (player.shutouts ?? 0) > 0;
-    if (category.group === "goalkeepers") return player.isGoalkeeper && player[metric] !== null;
+    if (category.group === "goalkeepers") {
+      return isEligibleForGoalieRanking(player) && (metric === "shutouts" ? (player.shutouts ?? 0) > 0 : player[metric] !== null);
+    }
     return !player.isGoalkeeper && (category.group !== "defenders" || isDefender(player.position));
   }).sort((a, b) => (metric === "goalsAgainstAverage" ? Number(a[metric]) - Number(b[metric]) : Number(b[metric]) - Number(a[metric])) || a.name.localeCompare(b.name, "ru"));
 }

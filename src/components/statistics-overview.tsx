@@ -4,7 +4,7 @@ import { PublicImage } from "./public-image";
 import { UiIcon } from "./ui-icon";
 import { usePublicLocation } from "./use-public-url-state";
 import { withReturn } from "@/lib/public-navigation";
-import { statisticsCategories, categoryPlayers } from "@/lib/statistics-categories";
+import { statisticsCategories, categoryPlayers, goalieRankingMinGames } from "@/lib/statistics-categories";
 import type { DivisionPlayerStatistic } from "@/lib/division-page";
 import styles from "./statistics-overview.module.css";
 
@@ -29,7 +29,9 @@ export function StatisticsOverview({ players }: { players: DivisionPlayerStatist
           </Link>
           <span className={styles.value}><b>{value === null ? "—" : category.metric === "goalsAgainstAverage" ? value.toFixed(2) : category.metric === "savePercentage" ? value.toFixed(1) : value}</b>{index === 0 && <small>{category.unit}</small>}</span>
         </li>;
-      })}</ol> : <p className={styles.empty}>{category.metric === "shutouts" ? "Пока нет подтверждённых сухих матчей." : "Статистика пока не заполнена."}</p>}
+      })}</ol> : <p className={styles.empty}>{category.group === "goalkeepers"
+        ? `Пока нет результатов для рейтинга. Вратарь должен сыграть в воротах не менее ${goalieRankingMinGames} матчей.`
+        : "Статистика пока не заполнена."}</p>}
     </section>;
   })}</div>;
 }
