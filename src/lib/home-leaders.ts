@@ -1,5 +1,7 @@
 import type { DivisionPlayerStatistic } from "./division-page";
 
+export const homeLeaderMinGoalieGames = 3;
+
 export const homeLeaderCategories = [
   { title: "Бомбардиры", label: "Очки", metric: "points", goalie: false },
   { title: "Снайперы", label: "Шайбы", metric: "goals", goalie: false },
@@ -9,7 +11,9 @@ export const homeLeaderCategories = [
 ] as const;
 
 export function homeLeaderRows(players: DivisionPlayerStatistic[], category: typeof homeLeaderCategories[number]) {
-  return players.filter(player => !category.goalie || (player.isGoalkeeper && player[category.metric] !== null))
+  return players.filter(player => !category.goalie || (
+    player.isGoalkeeper && player.goalieGames >= homeLeaderMinGoalieGames && player[category.metric] !== null
+  ))
     .sort((a, b) => category.metric === "goalsAgainstAverage" ? Number(a[category.metric]) - Number(b[category.metric]) : Number(b[category.metric]) - Number(a[category.metric])).slice(0, 5);
 }
 

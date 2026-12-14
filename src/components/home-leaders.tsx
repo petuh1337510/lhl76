@@ -7,7 +7,7 @@ import { PublicImage } from "./public-image";
 import { UiIcon } from "./ui-icon";
 import styles from "./home-leaders.module.css";
 
-import { homeLeaderCategories as categories, homeLeaderRows } from "@/lib/home-leaders";
+import { homeLeaderCategories as categories, homeLeaderMinGoalieGames, homeLeaderRows } from "@/lib/home-leaders";
 
 export function HomeLeaders({ players, teams, href }: { players: DivisionPlayerStatistic[]; teams: DivisionTeam[]; href: string }) {
   const track = useRef<HTMLDivElement>(null);
@@ -55,7 +55,9 @@ export function HomeLeaders({ players, teams, href }: { players: DivisionPlayerS
               </li>;
             })}
           </ol>
-          {!rows.length && <p className={styles.empty}>{category.goalie ? "Вратарская статистика пока не заполнена." : "Статистика появится после сыгранных матчей."}</p>}
+          {!rows.length && <p className={styles.empty}>{category.goalie
+            ? `Для рейтинга нужен рассчитанный показатель и минимум ${homeLeaderMinGoalieGames} матча в воротах.`
+            : "Статистика появится после сыгранных матчей."}</p>}
         </article>;
       })}
     </div>
