@@ -4,7 +4,7 @@ import sharp from "sharp";
 
 import { remoteImageUrl } from "@/lib/remote-image-policy";
 export const runtime = "nodejs";
-import { downloadRemotePhoto } from "@/lib/remote-photo";
+import { downloadRemotePhoto, UnsafePhotoAddress } from "@/lib/remote-photo";
 export async function GET(request: NextRequest) {
   const url = remoteImageUrl(request.nextUrl.searchParams.get("url") || "");
   if (!url) return new Response(null, { status: 400 });
@@ -27,7 +27,7 @@ export async function GET(request: NextRequest) {
     });
   } catch (e) {
     return new Response(null, {
-      status: request.signal.aborted ? 499 : e instanceof Error && e.message === "Unsafe address" ? 400 : 502,
+      status: request.signal.aborted ? 499 : e instanceof UnsafePhotoAddress ? 400 : 502,
     });
   }
 }

@@ -43,6 +43,7 @@ const galleryOf = (value: unknown) => Array.isArray(value) ? value.filter((item)
 
 export default function NewsAdminPage() {
   const [vk,setVk]=useState(false);
+  const [publishing,setPublishing]=useState(false);
   const [items, setItems] = useState<NewsItem[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
@@ -51,7 +52,13 @@ export default function NewsAdminPage() {
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewNotice, setPreviewNotice] = useState("");
 
-  const load = () => fetch("/api/admin/news", { cache: "no-store" }).then((response) => response.json()).then((data) => setItems(data.items ?? []));
+  const load = async () => {
+    const response=await fetch("/api/admin/news",{cache:"no-store"});
+    if(!response.ok) throw Error("Не удалось загрузить новости");
+    const {items:rows}:{items:NewsItem[]}=await response.json();
+    setItems(rows);
+    return rows;
+  };
   useEffect(() => { load().catch(() => setError("Не удалось загрузить новости")); }, []);
 
   const edit = (item: NewsItem) => setDraft({
@@ -65,6 +72,15 @@ export default function NewsAdminPage() {
     videoUrl: item.videoUrl ?? "", extraVideos:item.extraVideos,
     gallery: galleryOf(item.gallery),
   });
+
+  const editLinked = async (id:string) => {
+    setError(""); setPreviewNotice("");
+    try {
+      const current=(await load()).find(n=>n.id===id);
+      if(!current) throw Error("Новость не найдена. Обновите ленту.");
+      edit(current);
+    } catch {setError("Не удалось открыть новость. Обновите ленту.");}
+  };
 
   const upload = async (file: File, target: "cover" | "video" | "gallery") => {
     setUploading(target); setError("");
@@ -86,7 +102,7 @@ export default function NewsAdminPage() {
       const response = await fetch(`/api/public/news-video?url=${encodeURIComponent(source)}`, { signal: AbortSignal.timeout(8000) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Не удалось получить превью VK");
-      setDraft(current => current?.videoUrl === source ? { ...current, imageUrl: current.imageUrl || (current.vkId ? "" : result.thumbnail) || "" } : current);
+      setDraft(current => current?.videoUrl === source ? { ...current, imageUrl: current.imageUrl || result.thumbnail || "" } : current);
       setPreviewNotice(result.thumbnail ? "Плеер доступен. Обложка получена; свою обложку сохраняем." : "Плеер доступен. Обложку загрузите вручную.");
     } catch (reason) { setPreviewNotice(reason instanceof Error ? reason.message : "VK временно недоступен"); }
     finally { setPreviewBusy(false); }
@@ -120,8 +136,8 @@ export default function NewsAdminPage() {
   };
 
   return <main className="adminShell adminNews"><section className="adminContent divisionPage">
-    <div className="competitionHead newsAdminHeading"><div><h1>Новости</h1><p>На сайте видны только опубликованные новости.</p></div><button onClick={() => setDraft({ ...emptyDraft })}>+ Создать новость</button></div>
-    <div className={styles.tabs}><button aria-pressed={!vk} onClick={()=>setVk(false)}>Новости сайта</button><button aria-pressed={vk} onClick={()=>setVk(true)}>Лента ВК</button></div>
+    <div className="competitionHead newsAdminHeading"><div><h1>Новости</h1><p>На сайте видны только опубликованные новости.</p></div><button disabled={publishing} onClick={() => setDraft({ ...emptyDraft })}>+ Создать новость</button></div>
+    <div className={styles.tabs}><button disabled={publishing} aria-pressed={!vk} onClick={()=>setVk(false)}>Новости сайта</button><button aria-pressed={vk} onClick={()=>setVk(true)}>Лента ВК</button></div>
     {error && !draft ? <p className="formError">{error}</p> : null}
 
     {draft && <AdminModal title={draft.id ? "Редактировать новость" : "Новая новость"} onClose={() => setDraft(null)} wide><section className="newsEditor">
@@ -144,6 +160,6 @@ export default function NewsAdminPage() {
       <footer><button onClick={() => setDraft(null)}>Отмена</button><button disabled={saving || previewBusy || Boolean(uploading)} onClick={save}>{saving ? "СОХРАНЯЮ…" : draft.status === "PUBLISHED" ? "СОХРАНИТЬ И ОПУБЛИКОВАТЬ" : "СОХРАНИТЬ ЧЕРНОВИК"}</button></footer>
     </section></AdminModal>}
 
-    {vk ? <VkFeed prepare={next=>{setError("");setPreviewNotice("");setDraft(next)}} refresh={load} items={items} edit={id=>{const found=items.find(n=>n.id===id);if(found)edit(found);else void load().then(()=>setError("Список обновлён. Откройте новость ещё раз."))}}/> : <section className="newsAdminList"><header><span>ПУБЛИКАЦИИ</span><small>{items.length} материалов</small></header>{items.length ? items.map((item) => <article key={item.id}>{item.imageUrl ? <div className="newsThumb hasImage"><PublicImage sizes="(max-width: 700px) 90vw, 320px" direct={Boolean(vkNewsVideo(item.videoUrl))} src={item.imageUrl} alt=""/></div> : <div className="newsThumb">ЛХЛ<br/>76</div>}<div><em>{item.category}</em><h3>{item.title}</h3><p>{item.excerpt}</p><small>{item.body ? "Полный текст" : "Только анонс"}{item.videoUrl ? " · Видео" : ""}{galleryOf(item.gallery).length ? ` · Фото: ${galleryOf(item.gallery).length}` : ""}</small></div><time>{item.publishedAt ? new Date(item.publishedAt).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"}) : "Не опубликована"}</time><span className={item.isPublished ? "published" : "draft"}>{item.isPublished ? "Опубликовано" : "Черновик"}</span><div className="newsRowActions"><button onClick={() => edit(item)}>Редактировать</button><button onClick={() => toggle(item)}>{item.isPublished ? "Снять" : "Опубликовать"}</button></div></article>) : <p className="registryEmpty">Новостей пока нет.</p>}</section>}
+    {vk ? <VkFeed prepare={next=>{setError("");setPreviewNotice("");setDraft(next)}} refresh={load} items={items} edit={editLinked} saving={publishing} setSaving={setPublishing}/> : <section className="newsAdminList"><header><span>ПУБЛИКАЦИИ</span><small>{items.length} материалов</small></header>{items.length ? items.map((item) => <article key={item.id}>{item.imageUrl ? <div className="newsThumb hasImage"><PublicImage sizes="(max-width: 700px) 90vw, 320px" direct={Boolean(vkNewsVideo(item.videoUrl))} src={item.imageUrl} alt=""/></div> : <div className="newsThumb">ЛХЛ<br/>76</div>}<div><em>{item.category}</em><h3>{item.title}</h3><p>{item.excerpt}</p><small>{item.body ? "Полный текст" : "Только анонс"}{item.videoUrl ? " · Видео" : ""}{galleryOf(item.gallery).length ? ` · Фото: ${galleryOf(item.gallery).length}` : ""}</small></div><time>{item.publishedAt ? new Date(item.publishedAt).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"}) : "Не опубликована"}</time><span className={item.isPublished ? "published" : "draft"}>{item.isPublished ? "Опубликовано" : "Черновик"}</span><div className="newsRowActions"><button onClick={() => edit(item)}>Редактировать</button><button onClick={() => toggle(item)}>{item.isPublished ? "Снять" : "Опубликовать"}</button></div></article>) : <p className="registryEmpty">Новостей пока нет.</p>}</section>}
   </section></main>;
 }

@@ -32,7 +32,18 @@ async function store(bytes: Buffer) {
   }
   return "/uploads/news/" + name;
 }
+let activeImports = 0;
 export async function savePhotos(sources: string[], available: string[]) {
+  if (sources.every((src) => !src || src.startsWith("/uploads/news/"))) return sources;
+  if (activeImports >= 2) throw new WallError("Идёт обработка фотографий. Повторите попытку.", 429);
+  activeImports++;
+  try {
+    return await processPhotos(sources, available);
+  } finally {
+    activeImports--;
+  }
+}
+async function processPhotos(sources: string[], available: string[]) {
   const saved: string[] = [];
   const prepared = new Map<string, Buffer>();
   for (const src of new Set(sources)) {

@@ -1,15 +1,21 @@
 import { safeEditorialUrl } from "@/lib/editorial-url";
 import { prisma } from "@/lib/prisma";
-import { prepareText } from "@/lib/vk-news-draft";
+import { importStatus, prepareText } from "@/lib/vk-news-draft";
 import { remoteImageUrl } from "@/lib/remote-image-policy";
 
 export const wallId = -170455976;
+export const wallKey = (id: number) => wallId + "_" + id;
+type Size = { width: number; height: number; url: string };
+function bestImage(sizes: Size[] = []) {
+  return sizes.filter((s) => remoteImageUrl(s.url)).sort((a, b) => b.width * b.height - a.width * a.height)[0]
+    ?.url;
+}
 type Attachment = {
   type: string;
   link?: { url: string };
-  photo?: { sizes?: { width: number; height: number; url: string }[] };
-  video?: { owner_id: number; id: number; type?: string };
-  clip?: { owner_id: number; id: number };
+  photo?: { sizes?: Size[] };
+  video?: { owner_id: number; id: number; type?: string; image?: Size[] };
+  clip?: { owner_id: number; id: number; image?: Size[] };
 };
 type RecordPart = { text?: string; attachments?: Attachment[] };
 type RecordVK = RecordPart & {
@@ -70,6 +76,8 @@ function normalize(post: RecordVK) {
     .filter(Boolean)
     .join("\n\n");
   const links = new Set<string>();
+  let videoCover: string | undefined;
+  let missingPhoto = false;
   const photos: string[] = [],
     videos: string[] = [],
     warnings = new Set<string>();
@@ -78,27 +86,30 @@ function normalize(post: RecordVK) {
     if (a.type === "link" && a.link?.url?.startsWith("https://") && safeEditorialUrl(a.link.url)) {
       if (!text.includes(a.link.url)) links.add(a.link.url);
     } else if (a.type === "photo") {
-      const photo = a.photo?.sizes
-        ?.filter((s) => remoteImageUrl(s.url))
-        .sort((a, b) => b.width * b.height - a.width * a.height)[0];
-      if (!photo) warnings.add("Недоступная фотография");
-      else photos.push(photo.url);
+      const photo = bestImage(a.photo?.sizes);
+      if (!photo) {
+        missingPhoto = true;
+        warnings.add("Недоступная фотография");
+      } else photos.push(photo);
     } else if (video && Number.isSafeInteger(video.owner_id) && Number.isSafeInteger(video.id)) {
+      if (!videos.length) videoCover = bestImage(video.image);
       const clip = a.type === "clip" || a.video?.type === "short_video" || a.video?.type === "clip";
       videos.push("https://vk.ru/" + (clip ? "clip" : "video") + video.owner_id + "_" + video.id);
     } else warnings.add(a.type === "poll" ? "Опрос" : a.type === "doc" ? "Документ" : "Другое вложение");
   }
   return {
-    source: wallId + "_" + post.id,
+    source: wallKey(post.id),
     id: post.id,
     date: new Date(post.date * 1000).toISOString(),
     text,
     links: [...links],
     repost: parts.length > 1,
     photos,
+    missingPhoto,
+    thumbnail: photos[0] ?? videoCover ?? null,
     videos,
     warnings: [...warnings],
-    url: "https://vk.ru/wall" + wallId + "_" + post.id,
+    url: "https://vk.ru/wall" + wallKey(post.id),
   };
 }
 export type WallPost = NonNullable<ReturnType<typeof normalize>>;
@@ -123,11 +134,12 @@ export async function readWall(offset: number, params: URLSearchParams) {
   const limit = Math.min(20, Math.max(1, Number(params.get("limit")) || 20));
   const status = params.get("status");
   const linked = await prisma.news.findMany({
-    where: { vkSource: { in: items.map((post) => wallId + "_" + post.id) } },
+    where: { vkSource: { in: items.map((post) => wallKey(post.id)) } },
     select: { id: true, vkSource: true, slug: true, isPublished: true },
   });
   const lookup = new Map(linked.map((n) => [n.vkSource, n]));
   const matches = [];
+  let pinned = null;
   let end = offset;
   for (const raw of items) {
     end++;
@@ -139,12 +151,14 @@ export async function readWall(offset: number, params: URLSearchParams) {
       (q && !post.text.toLowerCase().includes(q))
     )
       continue;
-    const news = lookup.get(wallId + "_" + post.id) ?? null;
-    if (status && status !== (news ? (news.isPublished ? "published" : "draft") : "new")) continue;
-    matches.push({ ...post, news, draft: preparePost(post).draft });
+    const news = lookup.get(post.source) ?? null;
+    if (status && status !== importStatus(news)) continue;
+    const card = { ...post, news, draft: preparePost(post).draft };
+    if (raw.is_pinned) pinned = card;
+    else matches.push(card);
     if (matches.length >= limit) break;
   }
-  return { items: matches, next: items.length && end < count ? end : null };
+  return { items: matches, pinned, next: items.length && end < count ? end : null };
 }
 export function preparePost(post: WallPost) {
   const { draft, mentions } = prepareText(post.text, post.links);
@@ -154,13 +168,13 @@ export function preparePost(post: WallPost) {
       ...draft,
       videoUrl: post.videos[0] ?? "",
       extraVideos: post.videos.slice(1),
-      imageUrl: post.photos[0] ?? "",
+      imageUrl: post.thumbnail ?? "",
       gallery: post.photos.slice(1),
     },
   };
 }
 export async function readPost(id: number) {
-  const { items } = await call("wall.getById", { posts: wallId + "_" + id });
+  const { items } = await call("wall.getById", { posts: wallKey(id) });
   const item = items.find((post) => post.id === id);
   const post = item && normalize(item);
   if (!post) throw new WallError("Запись недоступна на стене ЛХЛ-76", 404);

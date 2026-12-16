@@ -29,7 +29,7 @@ export default async function NewsArticlePage({ params }: { params: Promise<{ sl
   const article = await prisma.news.findFirst({ where: { slug: decodedSlug, isPublished: true } });
   if (!article) notFound();
 
-  const render = (text:string)=>article.vkSource?articleText(text,article.vkMentions):text;
+  const render = (field:"title"|"excerpt"|"body")=>article.vkSource?articleText(article[field]??"",article.vkMentions,field):article[field];
   const gallery = galleryItems(article.gallery);
   const related = await prisma.news.findMany({
     where: { isPublished: true, id: { not: article.id } },
@@ -48,11 +48,11 @@ export default async function NewsArticlePage({ params }: { params: Promise<{ sl
               <span>{article.category}</span>
               <time>{publishedDate(article.publishedAt)}</time>
             </div>
-            <h1>{render(article.title)}</h1>
-            {article.excerpt ? <p>{render(article.excerpt)}</p> : null}
+            <h1>{render("title")}</h1>
+            {article.excerpt ? <p>{render("excerpt")}</p> : null}
           </header>
 
-          {article.imageUrl && (!article.videoUrl || article.vkSource) ? (
+          {article.imageUrl && (!article.videoUrl || (article.vkSource && article.imageUrl.startsWith("/uploads/"))) ? (
             <div className="newsArticleCover shell">
               <PublicImage priority width={1280} height={720} sizes="(max-width: 1000px) 92vw, 1180px" src={article.imageUrl} alt={article.title} />
             </div>
@@ -60,7 +60,7 @@ export default async function NewsArticlePage({ params }: { params: Promise<{ sl
 
           <div className="newsArticleBody shell">
             {article.body ? (
-              article.body.split(/\n{2,}/).map((paragraph, index) => <p key={index}>{render(paragraph)}</p>)
+              article.vkSource ? <p>{render("body")}</p> : article.body.split(/\n{2,}/).map((paragraph, index) => <p key={index}>{paragraph}</p>)
             ) : (
               null
             )}

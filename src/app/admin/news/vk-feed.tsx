@@ -3,14 +3,16 @@ import { useEffect, useRef, useState } from "react";
 import { AlbumImage } from "@/components/album-image";
 import { NewsVideo } from "@/components/news-video";
 import type { WallPost } from "@/lib/integrations/vk-wall";
+import type { Draft } from "./page";
 import styles from "./vk-feed.module.css";
 
+import { needsEditor, importStatus } from "@/lib/vk-news-draft";
+const waitForVkRateLimit = () => new Promise((resolve) => setTimeout(resolve, 360));
 const dateFormat = new Intl.DateTimeFormat("ru-RU", {
   dateStyle: "long",
   timeStyle: "short",
   timeZone: "Europe/Moscow",
 });
-import type { Draft } from "./page";
 type Card = WallPost & { draft: Draft; news: Linked | null };
 type Linked = { id: string; slug: string; isPublished: boolean; vkSource: string | null };
 type Outcome = { id: number; result: "published" | "skipped" | "failed"; message: string; slug?: string };
@@ -41,6 +43,8 @@ async function publish(id: number): Promise<Outcome> {
 }
 export function VkFeed({
   prepare,
+  saving,
+  setSaving,
   refresh,
   items,
   edit,
@@ -48,20 +52,21 @@ export function VkFeed({
   items: Linked[];
   edit: (id: string) => void;
   prepare: (draft: Draft) => void;
-  refresh: () => Promise<void>;
+  saving: boolean;
+  setSaving: (busy: boolean) => void;
+  refresh: () => Promise<Linked[]>;
 }) {
-  const [saving, setSaving] = useState(false);
   const [selected, select] = useState<number[]>([]);
   const [report, setReport] = useState<Outcome[]>([]);
   const [total, setTotal] = useState(0);
-  async function run(ids: number[]) {
+  async function publishSelected(ids: number[]) {
     setSaving(true);
     setTotal(ids.length);
     setReport([]);
     const results: Outcome[] = [];
     try {
       for (const id of ids) {
-        if (results.length) await new Promise((r) => setTimeout(r, 360));
+        if (results.length) await waitForVkRateLimit();
         results.push(await publish(id));
         setReport([...results]);
       }
@@ -73,11 +78,12 @@ export function VkFeed({
       setSaving(false);
     }
   }
-  async function one(post: Card) {
-    if (!post.draft.title || !post.draft.excerpt) return prepare({ ...post.draft, vkId: post.id });
-    await run([post.id]);
+  async function publishOrEdit(post: Card) {
+    if (needsEditor(post.draft)) return prepare({ ...post.draft, vkId: post.id });
+    await publishSelected([post.id]);
   }
   const [posts, setPosts] = useState<Card[]>([]);
+  const [carry, setCarry] = useState<Card | null>(null);
   const [next, setNext] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -85,8 +91,11 @@ export function VkFeed({
   const active = useRef<AbortController | null>(null);
   const criteria = useRef("");
   const retryOffset = useRef(0);
-  async function load(offset = 0) {
-    if (!offset) select([]);
+  async function load(offset = 0, carryOver: Card | null = null) {
+    if (!offset) {
+      select([]);
+      setCarry(null);
+    }
     retryOffset.current = offset;
     active.current?.abort();
     const controller = (active.current = new AbortController());
@@ -95,6 +104,7 @@ export function VkFeed({
     try {
       let cursor: number | null = offset;
       const collected: Card[] = [];
+      let pinned = carryOver;
       do {
         const response: Response = await fetch(
           "/api/admin/news/vk?" + criteria.current + "&offset=" + cursor + "&limit=" + (20 - collected.length),
@@ -103,11 +113,20 @@ export function VkFeed({
         const data = await response.json();
         if (!response.ok) throw Error(data.error || "Ошибка загрузки ВК");
         if (controller.signal.aborted) return;
+        pinned = data.pinned ?? pinned;
         collected.push(...data.items);
         cursor = data.next;
-        if (cursor !== null && collected.length < 20) await new Promise((r) => setTimeout(r, 360));
+        if (cursor !== null && collected.length < 20) await waitForVkRateLimit();
       } while (cursor !== null && collected.length < 20 && !controller.signal.aborted);
       if (controller.signal.aborted) return;
+      // Keep an older pinned post aside until its chronological page is reached.
+      const last = collected.at(-1);
+      if (pinned && (!last || pinned.date >= last.date || (cursor === null && collected.length < 20))) {
+        collected.push(pinned);
+        collected.sort((a, b) => b.date.localeCompare(a.date));
+        pinned = collected.length > 20 ? collected.pop()! : null;
+      }
+      setCarry(pinned);
       setPosts((old) =>
         [...new Map<number, Card>([...(offset ? old : []), ...collected].map((p) => [p.id, p])).values()].sort(
           (a, b) => b.date.localeCompare(a.date),
@@ -124,14 +143,14 @@ export function VkFeed({
     void load();
     return () => active.current?.abort();
   }, []);
-  const bySource = new Map(items.map((item) => [item.vkSource, item]));
+  useEffect(() => {
+    const bySource = new Map(items.map((item) => [item.vkSource, item]));
+    const update = (post: Card) => ({ ...post, news: bySource.get(post.source) ?? post.news });
+    setPosts((old) => old.map(update));
+    setCarry((old) => old && update(old));
+  }, [items]);
   const currentStatus = new URLSearchParams(criteria.current).get("status");
-  const visible = posts
-    .map((post) => ({ ...post, news: bySource.get(post.source) ?? post.news }))
-    .filter(
-      ({ news }) =>
-        !currentStatus || currentStatus === (news ? (news.isPublished ? "published" : "draft") : "new"),
-    );
+  const visible = posts.filter(({ news }) => !currentStatus || currentStatus === importStatus(news));
   const eligible = visible.filter((post) => !post.news).map((p) => p.id);
   const picked = eligible.filter((id) => selected.includes(id));
   const failures = report.filter((r) => r.result === "failed");
@@ -183,7 +202,8 @@ export function VkFeed({
       </form>
       {error && (
         <div role="alert">
-          {error} <button onClick={() => load(retryOffset.current)}>Повторить</button>
+          {error}{" "}
+          <button onClick={() => load(retryOffset.current, retryOffset.current ? carry : null)}>Повторить</button>
         </div>
       )}
       {!!eligible.length && (
@@ -197,7 +217,11 @@ export function VkFeed({
             />{" "}
             Выбрать все
           </label>
-          <button className={styles.primary} disabled={saving || !picked.length} onClick={() => run(picked)}>
+          <button
+            className={styles.primary}
+            disabled={saving || !picked.length}
+            onClick={() => publishSelected(picked)}
+          >
             Опубликовать выбранные ({picked.length})
           </button>
         </div>
@@ -225,7 +249,7 @@ export function VkFeed({
             ))}
           </ul>
           {!saving && !!failures.length && (
-            <button onClick={() => run(failures.map((r) => r.id))}>Повторить неудачные</button>
+            <button onClick={() => publishSelected(failures.map((r) => r.id))}>Повторить неудачные</button>
           )}
           {!saving && <button onClick={() => setReport([])}>Закрыть отчёт</button>}
         </div>
@@ -244,9 +268,9 @@ export function VkFeed({
                 }
               />
             )}
-            {post.photos[0] && (
+            {post.thumbnail && (
               <div className={styles.thumb}>
-                <AlbumImage src={post.photos[0]} alt="" direct />
+                <AlbumImage src={post.thumbnail} alt="" direct />
               </div>
             )}
             <div className={styles.copy}>
@@ -297,7 +321,7 @@ export function VkFeed({
             ) : (
               <>
                 <small>Не импортировано</small>
-                <button className={styles.primary} disabled={saving} onClick={() => one(post)}>
+                <button className={styles.primary} disabled={saving} onClick={() => publishOrEdit(post)}>
                   Опубликовать
                 </button>
                 <button disabled={saving} onClick={() => prepare({ ...post.draft, vkId: post.id })}>
@@ -334,8 +358,18 @@ export function VkFeed({
       ) : !error && !visible.length && next === null ? (
         <p>Нет подходящих записей</p>
       ) : null}
+      {next === null && carry && (
+        <button
+          onClick={() => {
+            setPosts((old) => [...old, carry]);
+            setCarry(null);
+          }}
+        >
+          Загрузить ещё
+        </button>
+      )}
       {next !== null && (
-        <button disabled={busy} onClick={() => load(next)}>
+        <button disabled={busy} onClick={() => load(next, carry)}>
           Загрузить ещё
         </button>
       )}

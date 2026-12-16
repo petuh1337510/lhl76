@@ -4,6 +4,7 @@ import { request as httpsRequest } from "node:https";
 import { trace, SpanStatusCode } from "@opentelemetry/api";
 import { publicIpv4 } from "@/lib/remote-image-policy";
 
+export class UnsafePhotoAddress extends Error {}
 let active = 0;
 const queue: Array<() => void> = [];
 async function slot() {
@@ -70,7 +71,7 @@ export async function downloadRemotePhoto(url: URL, signal?: AbortSignal) {
     if (signal?.aborted) throw new Error("Aborted");
     const resolver = new Resolver({ timeout: 2000, tries: 1 });
     const addresses = await resolver.resolve4(url.hostname);
-    if (!addresses.length || addresses.some((x) => !publicIpv4(x))) throw new Error("Unsafe address");
+    if (!addresses.length || addresses.some((x) => !publicIpv4(x))) throw new UnsafePhotoAddress();
     // Pin the checked address in the HTTPS connection to prevent DNS rebinding.
     const bytes = await trace.getTracer("lhl76-http").startActiveSpan("HTTP external", async (span) => {
       try {

@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   fetch: vi.fn(),
 }));
 vi.mock("@/lib/remote-photo", () => ({ downloadRemotePhoto: state.photo }));
+vi.mock("@/lib/vk-news-video", () => ({ getVkNewsPreview: async () => null }));
 vi.mock("@/lib/auth", () => ({ currentSession: async () => (state.role ? { role: state.role } : null) }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -96,7 +97,7 @@ it("готовит редактируемый текст без повторов
     isPublished: false,
     vkSource: "-170455976_50",
     vkPublishedAt: "2023-12-31T21:00:00.000Z",
-    vkMentions: { Танки: "club12" },
+    vkMentions: [{ field: "excerpt", label: "Танки", target: "club12", occurrence: 0 }],
   });
 });
 it("публикует в один клик, требует редактор при нехватке текста, не импортирует чужую стену", async () => {
@@ -227,4 +228,44 @@ it("сохраняет ссылки на вложенные материалы �
   state.fetch.mockResolvedValueOnce(vk([row]));
   const news = await (await save({ id: 50 })).json();
   expect(news.excerpt).toContain("https://vk.ru/lhl76");
+});
+it("старый закреп не вытесняет последние 20 записей", async () => {
+  const rows = Array.from({ length: 20 }, (_, i) => ({ ...post, id: 99 - i, date: post.date - i }));
+  state.fetch.mockResolvedValueOnce(vk([{ ...post, date: post.date - 1000, is_pinned: 1 }, ...rows]));
+  const page = await (await feed()).json();
+  expect(page.items.map((p: { id: number }) => p.id)).toEqual(rows.map((p) => p.id));
+  expect(page.pinned.id).toBe(50);
+});
+it("различает тёзок и не создаёт ссылки для обычного текста", async () => {
+  state.fetch.mockResolvedValueOnce(vk([{ ...post, text: "Состав\nИван, [id1|Иван] и [id2|Иван]" }]));
+  const result = await (await save({ id: 50 })).json();
+  expect(result.excerpt).toBe("Иван, Иван и Иван");
+  expect(result.vkMentions).toMatchObject([
+    { field: "excerpt", target: "id1", occurrence: 1 },
+    { field: "excerpt", target: "id2", occurrence: 2 },
+  ]);
+});
+it("пропускает посты только из эмодзи, повторов или неразделимой длинной ссылки", async () => {
+  for (const text of ["🔥\n🔥", "Матч дня\nМатч дня", "Афиша\nhttps://vk.ru/" + "a".repeat(280)]) {
+    state.fetch.mockResolvedValueOnce(vk([{ ...post, text }]));
+    expect((await save({ id: 50 })).status).toBe(422);
+  }
+});
+it("использует миниатюру ВК для поста без фото, сохраняя собственную обложку редактора", async () => {
+  const src = "https://sun.userapi.com/cover.jpg";
+  const row = {
+    ...post,
+    attachments: [
+      { type: "video", video: { id: 5, owner_id: owner, image: [{ width: 800, height: 450, url: src }] } },
+    ],
+  };
+  state.fetch
+    .mockResolvedValueOnce(vk([row]))
+    .mockResolvedValueOnce(vk([row]))
+    .mockResolvedValueOnce(vk([row]));
+  const card = (await (await feed()).json()).items[0];
+  expect(card.thumbnail).toBe(src);
+  expect((await (await save({ id: 50 })).json()).imageUrl).toBe(src);
+  const draft = { ...card.draft, imageUrl: "/uploads/news/custom.webp" };
+  expect((await (await save({ id: 50, draft })).json()).imageUrl).toBe(draft.imageUrl);
 });

@@ -1,32 +1,34 @@
+import type { Mention } from "@/lib/vk-news-draft";
 import { safeEditorialUrl } from "@/lib/editorial-url";
 
-export function articleText(text: string, mentions: unknown) {
-  const names = Object.entries((mentions ?? {}) as Record<string, string>).filter(
-    ([label, key]) => label && /^(id|club|public|event)\d+$/.test(key),
-  );
-  const links = new Map(names);
-  const labels = names
-    .map(([name]) => name.replace(/[.*+?^$>{}()|[\]\\]/g, "\\$&"))
-    .sort((a, b) => b.length - a.length);
-  const pattern = new RegExp("(" + ["https://[^\\s<>\"']+", ...labels].join("|") + ")", "gi");
+export function articleText(text: string, mentions: unknown, field: Mention["field"]) {
+  const spans: { start: number; label: string; href: string }[] = [];
+  for (const m of (Array.isArray(mentions) ? mentions : []) as Mention[]) {
+    if (m.field !== field || !m.label || !/^(id|club|public|event)\d+$/.test(m.target)) continue;
+    let start = text.indexOf(m.label);
+    for (let i = 0; i < m.occurrence && start >= 0; i++) start = text.indexOf(m.label, start + m.label.length);
+    if (start >= 0) spans.push({ start, label: m.label, href: "https://vk.ru/" + m.target });
+  }
+  for (const match of text.matchAll(/https:\/\/[^\s<>"']+/gi)) {
+    const label = match[0].replace(/[.,!?)»;:]+$/, "");
+    if (safeEditorialUrl(label)) spans.push({ start: match.index, label, href: label });
+  }
+  let cursor = 0;
+  const nodes = [];
+  for (const { start, label, href } of spans.sort((a, b) => a.start - b.start)) {
+    if (start < cursor) continue;
+    nodes.push(
+      text.slice(cursor, start),
+      <a key={start} href={href} target="_blank" rel="noreferrer">
+        {label}
+      </a>,
+    );
+    cursor = start + label.length;
+  }
   return (
     <span style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>
-      {text.split(pattern).map((part, i) => {
-        if (i % 2 === 0) return part;
-        const name = links.get(part);
-        const label = name ? part : part.replace(/[.,!?)»;:]+$/, "");
-        const href = name ? "https://vk.ru/" + name : safeEditorialUrl(label);
-        return href ? (
-          <span key={i}>
-            <a href={href} target="_blank" rel="noreferrer">
-              {label}
-            </a>
-            {part.slice(label.length)}
-          </span>
-        ) : (
-          part
-        );
-      })}
+      {nodes}
+      {text.slice(cursor)}
     </span>
   );
 }
