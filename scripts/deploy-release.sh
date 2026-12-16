@@ -117,62 +117,7 @@ chmod 600 "${backup_dir}/postgres-${stamp}.dump"
 docker compose --env-file "${environment}" -f "${compose}" exec -T db \
   pg_restore -l < "${backup_dir}/postgres-${stamp}.dump" > /dev/null
 
-# One-time VK news release. Rehearse the same SQL on a restored, disposable database first.
-release_db() {
-  docker compose --env-file "$environment" -f "$compose" exec -T db "$@"
-}
-release_sql() {
-  release_db psql -XqAt -v ON_ERROR_STOP=1 -U lhl_owner -d "$1" "${@:2}"
-}
-news_schema() {
-  release_sql "$1" <<'SQL'
-SET lock_timeout = '5s';
-SET statement_timeout = '60s';
-BEGIN;
-ALTER TABLE "News"
-  ADD COLUMN IF NOT EXISTS "coverMode" TEXT,
-  ADD COLUMN IF NOT EXISTS "vkSource" TEXT,
-  ADD COLUMN IF NOT EXISTS "vkPublishedAt" TIMESTAMP(3),
-  ADD COLUMN IF NOT EXISTS "vkMentions" JSONB,
-  ADD COLUMN IF NOT EXISTS "extraVideos" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];
-CREATE UNIQUE INDEX IF NOT EXISTS "News_vkSource_key" ON "News" ("vkSource");
-COMMIT;
-SELECT "coverMode","vkSource","vkPublishedAt","vkMentions","extraVideos" FROM public."News" LIMIT 0;
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT FROM pg_index WHERE indrelid='public."News"'::regclass
-                 AND indexrelid='public."News_vkSource_key"'::regclass AND indisvalid AND indisunique) THEN
-    RAISE EXCEPTION 'Missing unique news source index';
-  END IF;
-END $$;
-SQL
-}
-test "$app_path" = /opt/lhl76
-test "$(release_db sh -c 'echo "$POSTGRES_USER:$POSTGRES_DB"')" = lhl_owner:lhl76
-test "$(release_sql lhl76 -c 'SELECT current_database()')" = lhl76
-test "$(df -B1 --output=avail "$app_path" | tail -1)" -gt 536870912
-(
-  trial="vk_restore_${stamp,,}_$$"
-  [[ "$trial" =~ ^vk_restore_[0-9]{8}t[0-9]{6}z_[0-9]+$ ]]
-  release_db createdb -U lhl_owner -T template0 "$trial"
-  trap 'release_db dropdb -U lhl_owner "$trial"' EXIT
-  release_db pg_restore -U lhl_owner --exit-on-error --no-owner --no-acl -d "$trial" < "$backup_dir/postgres-$stamp.dump"
-  news_count=$(release_sql "$trial" -c 'SELECT count(*) FROM public."News"')
-  news_schema "$trial"
-  test "$(release_sql "$trial" -c 'SELECT count(*) FROM public."News"')" = "$news_count"
-  release_sql "$trial" <<'SQL'
-BEGIN;
-UPDATE public."News" SET title=title WHERE id=(SELECT id FROM public."News" LIMIT 1);
-ROLLBACK;
-SQL
-  echo "News restore and migration rehearsal succeeded. Rows: $news_count"
-)
-news_schema lhl76
-release_sql lhl76 <<'SQL'
-SET ROLE lhl_app;
-SELECT "coverMode","vkSource","vkPublishedAt","vkMentions","extraVideos" FROM public."News" LIMIT 0;
-SQL
-echo "VK news schema verified. Backup: postgres-$stamp.dump"
+# Application-only deployment: schema and data migrations are never run here.
 switched=1
 install -m 600 "${release}/runtime.env" "${environment}"
 install -m 600 "${release}/docker-compose.production.yml" "${compose}"
@@ -211,7 +156,7 @@ docker compose --env-file "${environment}" -f "${compose}" exec -T app \
 docker compose --env-file "${environment}" -f "${compose}" exec -T app \
   node --input-type=module <<'NODE'
 for (let pass = 1; pass <= 2; pass++) {
-  for (const path of ["/", "/api/public/home-summary", "/broadcasts", "/media", "/news"]) {
+  for (const path of ["/", "/api/public/home-summary", "/broadcasts", "/media"]) {
     const response = await fetch(`http://127.0.0.1:3000${path}`, { signal: AbortSignal.timeout(60000) });
     const body = await response.text();
     if (!response.ok || body.includes("Не удалось загрузить страницу")) {
