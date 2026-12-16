@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { safeEditorialUrl } from "@/lib/editorial-url";
 import { prisma } from "@/lib/prisma";
 import { importStatus, prepareText } from "@/lib/vk-news-draft";
@@ -17,7 +18,7 @@ type Attachment = {
   video?: { owner_id: number; id: number; type?: string; image?: Size[] };
   clip?: { owner_id: number; id: number; image?: Size[] };
 };
-type RecordPart = { text?: string; attachments?: Attachment[] };
+type RecordPart = { id?: number; owner_id?: number; edited?: number; text?: string; attachments?: Attachment[] };
 type RecordVK = RecordPart & {
   id: number;
   date: number;
@@ -97,7 +98,30 @@ function normalize(post: RecordVK) {
       videos.push("https://vk.ru/" + (clip ? "clip" : "video") + video.owner_id + "_" + video.id);
     } else warnings.add(a.type === "poll" ? "Опрос" : a.type === "doc" ? "Документ" : "Другое вложение");
   }
+  // Bind publication to the reviewed content, ignoring changing counters and signed CDN query strings.
+  const version = createHash("sha256")
+    .update(
+      JSON.stringify({
+        date: post.date,
+        parts: parts.map((part) => [
+          part.owner_id,
+          part.id,
+          part.edited,
+          part.text,
+          part.attachments?.map((a) => {
+            const item = (a as Record<string, unknown>)[a.type] as
+              { id?: number; owner_id?: number; title?: string; question?: string } | undefined;
+            return [a.type, item?.owner_id, item?.id, item?.title, item?.question, a.link?.url];
+          }) ?? [],
+        ]),
+        videos,
+        photos: photos.map((src) => new URL(src).pathname),
+        missingPhoto,
+      }),
+    )
+    .digest("hex");
   return {
+    version,
     source: wallKey(post.id),
     id: post.id,
     date: new Date(post.date * 1000).toISOString(),
@@ -106,6 +130,7 @@ function normalize(post: RecordVK) {
     repost: parts.length > 1,
     photos,
     missingPhoto,
+    videoCover,
     thumbnail: photos[0] ?? videoCover ?? null,
     videos,
     warnings: [...warnings],

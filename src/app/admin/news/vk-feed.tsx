@@ -15,30 +15,33 @@ const dateFormat = new Intl.DateTimeFormat("ru-RU", {
 });
 type Card = WallPost & { draft: Draft; news: Linked | null };
 type Linked = { id: string; slug: string; isPublished: boolean; vkSource: string | null };
-type Outcome = { id: number; result: "published" | "skipped" | "failed"; message: string; slug?: string };
-async function publish(id: number): Promise<Outcome> {
+type Reviewed = Pick<WallPost, "id" | "version">;
+type Outcome = Reviewed & { result: "published" | "skipped" | "failed"; message: string; slug?: string };
+async function publish({ id, version }: Reviewed): Promise<Outcome> {
   try {
     const response = await fetch("/api/admin/news/vk", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ id, version }),
     });
     const data = await response.json();
     const result = response.headers.get("X-Import-Result");
     if (!response.ok)
       return {
         id,
+        version,
         result: result === "skipped" ? "skipped" : "failed",
         message: data.error || "Ошибка публикации",
       };
     return {
       id,
+      version,
       result: result === "published" ? "published" : "skipped",
       message: result === "published" ? data.title : "Уже добавлено",
       slug: data.isPublished ? data.slug : undefined,
     };
   } catch {
-    return { id, result: "failed", message: "Ошибка соединения. Повторите попытку." };
+    return { id, version, result: "failed", message: "Ошибка соединения. Повторите попытку." };
   }
 }
 export function VkFeed({
@@ -59,15 +62,15 @@ export function VkFeed({
   const [selected, select] = useState<number[]>([]);
   const [report, setReport] = useState<Outcome[]>([]);
   const [total, setTotal] = useState(0);
-  async function publishSelected(ids: number[]) {
+  async function publishSelected(batch: Reviewed[]) {
     setSaving(true);
-    setTotal(ids.length);
+    setTotal(batch.length);
     setReport([]);
     const results: Outcome[] = [];
     try {
-      for (const id of ids) {
+      for (const post of batch) {
         if (results.length) await waitForVkRateLimit();
-        results.push(await publish(id));
+        results.push(await publish(post));
         setReport([...results]);
       }
       select(results.filter((r) => r.result === "failed").map((r) => r.id));
@@ -79,8 +82,8 @@ export function VkFeed({
     }
   }
   async function publishOrEdit(post: Card) {
-    if (needsEditor(post.draft)) return prepare({ ...post.draft, vkId: post.id });
-    await publishSelected([post.id]);
+    if (needsEditor(post.draft)) return prepare({ ...post.draft, vkId: post.id, vkVersion: post.version });
+    await publishSelected([post]);
   }
   const [posts, setPosts] = useState<Card[]>([]);
   const [carry, setCarry] = useState<Card | null>(null);
@@ -220,7 +223,7 @@ export function VkFeed({
           <button
             className={styles.primary}
             disabled={saving || !picked.length}
-            onClick={() => publishSelected(picked)}
+            onClick={() => publishSelected(visible.filter((p) => picked.includes(p.id)))}
           >
             Опубликовать выбранные ({picked.length})
           </button>
@@ -249,7 +252,7 @@ export function VkFeed({
             ))}
           </ul>
           {!saving && !!failures.length && (
-            <button onClick={() => publishSelected(failures.map((r) => r.id))}>Повторить неудачные</button>
+            <button onClick={() => publishSelected(failures)}>Повторить неудачные</button>
           )}
           {!saving && <button onClick={() => setReport([])}>Закрыть отчёт</button>}
         </div>
@@ -324,7 +327,10 @@ export function VkFeed({
                 <button className={styles.primary} disabled={saving} onClick={() => publishOrEdit(post)}>
                   Опубликовать
                 </button>
-                <button disabled={saving} onClick={() => prepare({ ...post.draft, vkId: post.id })}>
+                <button
+                  disabled={saving}
+                  onClick={() => prepare({ ...post.draft, vkId: post.id, vkVersion: post.version })}
+                >
                   Редактировать
                 </button>
               </>

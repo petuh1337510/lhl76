@@ -1,6 +1,22 @@
 import type { Mention } from "@/lib/vk-news-draft";
 import { safeEditorialUrl } from "@/lib/editorial-url";
 
+function trimLink(token: string) {
+  let excess = 0;
+  for (const char of token) {
+    if (char === ")") excess++;
+    if (char === "(") excess--;
+  }
+  let end = token.length;
+  while (end > 0) {
+    const last = token[end - 1];
+    if (last === ")" && excess > 0) excess--;
+    else if (!".,!?»;:".includes(last)) break;
+    end--;
+  }
+  return token.slice(0, end);
+}
+
 export function articleText(text: string, mentions: unknown, field: Mention["field"]) {
   const spans: { start: number; label: string; href: string }[] = [];
   for (const m of (Array.isArray(mentions) ? mentions : []) as Mention[]) {
@@ -10,7 +26,7 @@ export function articleText(text: string, mentions: unknown, field: Mention["fie
     if (start >= 0) spans.push({ start, label: m.label, href: "https://vk.ru/" + m.target });
   }
   for (const match of text.matchAll(/https:\/\/[^\s<>"']+/gi)) {
-    const label = match[0].replace(/[.,!?)»;:]+$/, "");
+    const label = trimLink(match[0]);
     if (safeEditorialUrl(label)) spans.push({ start: match.index, label, href: label });
   }
   let cursor = 0;

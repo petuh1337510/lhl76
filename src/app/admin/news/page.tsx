@@ -26,6 +26,8 @@ type NewsItem = {
 
 export type Draft = {
   vkId?: number;
+  vkVersion?:string;
+  coverRemoved?:boolean;
   id?: string;
   title: string;
   category: string;
@@ -82,6 +84,11 @@ export default function NewsAdminPage() {
     } catch {setError("Не удалось открыть новость. Обновите ленту.");}
   };
 
+  const changeVideo = (current:Draft,videoUrl:string):Draft=>({
+    ...current,videoUrl,
+    imageUrl:current.imageUrl.startsWith("https:")&&current.videoUrl!==videoUrl?"":current.imageUrl
+  });
+
   const upload = async (file: File, target: "cover" | "video" | "gallery") => {
     setUploading(target); setError("");
     try {
@@ -89,7 +96,7 @@ export default function NewsAdminPage() {
       const response = await fetch("/api/admin/upload", { method: "POST", body: form });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Не удалось загрузить файл");
-      setDraft((current) => current ? target === "cover" ? { ...current, imageUrl: result.url } : target === "video" ? { ...current, videoUrl: result.url } : { ...current, gallery: [...current.gallery, result.url] } : current);
+      setDraft((current) => current ? target === "cover" ? { ...current, imageUrl: result.url,coverRemoved:false } : target === "video" ? changeVideo(current,result.url) : { ...current, gallery: [...current.gallery, result.url] } : current);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Не удалось загрузить файл"); }
     finally { setUploading(""); }
   };
@@ -102,7 +109,7 @@ export default function NewsAdminPage() {
       const response = await fetch(`/api/public/news-video?url=${encodeURIComponent(source)}`, { signal: AbortSignal.timeout(8000) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Не удалось получить превью VK");
-      setDraft(current => current?.videoUrl === source ? { ...current, imageUrl: current.imageUrl || result.thumbnail || "" } : current);
+      setDraft(current => current?.videoUrl === source ? { ...current, imageUrl: current.imageUrl || result.thumbnail || "",coverRemoved:result.thumbnail?false:current.coverRemoved } : current);
       setPreviewNotice(result.thumbnail ? "Плеер доступен. Обложка получена; свою обложку сохраняем." : "Плеер доступен. Обложку загрузите вручную.");
     } catch (reason) { setPreviewNotice(reason instanceof Error ? reason.message : "VK временно недоступен"); }
     finally { setPreviewBusy(false); }
@@ -118,7 +125,7 @@ export default function NewsAdminPage() {
     if (!draft.title.trim() || !draft.excerpt.trim()) return setError("Заполните заголовок и короткий анонс");
     setSaving(true); setError("");
     try {
-      const response = await fetch(draft.vkId ? "/api/admin/news/vk":"/api/admin/news", { method: draft.id ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft.vkId?{id:draft.vkId,draft}:draft) });
+      const response = await fetch(draft.vkId ? "/api/admin/news/vk":"/api/admin/news", { method: draft.id ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft.vkId?{id:draft.vkId,version:draft.vkVersion,draft}:draft) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Не удалось сохранить новость");
       if(draft.vkId && response.status===200) {
@@ -132,7 +139,8 @@ export default function NewsAdminPage() {
 
   const toggle = async (item: NewsItem) => {
     const response = await fetch("/api/admin/news", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: item.id, isPublished: !item.isPublished }) });
-    if (response.ok) await load();
+    if (!response.ok) {setError((await response.json()).error || "Не удалось изменить статус");return;}
+    setError(""); await load();
   };
 
   return <main className="adminShell adminNews"><section className="adminContent divisionPage">
@@ -149,9 +157,9 @@ export default function NewsAdminPage() {
         <label>Короткий анонс<small>Показывается на карточке новости на главной.</small><textarea className="newsExcerpt" value={draft.excerpt} onChange={(event) => setDraft({ ...draft, excerpt: event.target.value })} placeholder="Кратко расскажи, о чём материал — 1–3 предложения." /></label>
         <label>Полный текст новости<small>Основной текст публикации. Абзацы сохраняются.</small><textarea className="newsBody" value={draft.body} onChange={(event) => setDraft({ ...draft, body: event.target.value })} placeholder="Напиши полный текст новости…" /></label>
       </div><aside className="newsMediaPanel">
-        <section><h3>Обложка</h3><p>Главное изображение карточки и страницы новости.</p>{draft.imageUrl ? <div className="newsMediaPreview"><PublicImage sizes="(max-width: 700px) 90vw, 320px" direct={Boolean(draft.vkId||vkNewsVideo(draft.videoUrl))} src={draft.imageUrl} alt="Обложка"/><button onClick={() => setDraft({ ...draft, imageUrl: "" })}>Удалить</button></div> : null}<label className="newsFileButton">{uploading === "cover" ? "Загружаю…" : "Загрузить обложку"}<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={(event) => event.target.files?.[0] && upload(event.target.files[0], "cover")}/></label></section>
+        <section><h3>Обложка</h3><p>Главное изображение карточки и страницы новости.</p>{draft.imageUrl ? <div className="newsMediaPreview"><PublicImage sizes="(max-width: 700px) 90vw, 320px" direct={Boolean(draft.vkId||vkNewsVideo(draft.videoUrl))} src={draft.imageUrl} alt="Обложка"/><button onClick={() => setDraft({ ...draft, imageUrl: "",coverRemoved:true })}>Удалить</button></div> : null}<label className="newsFileButton">{uploading === "cover" ? "Загружаю…" : "Загрузить обложку"}<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={(event) => event.target.files?.[0] && upload(event.target.files[0], "cover")}/></label></section>
         <section><h3>Фотографии в новости</h3><p>Можно выбрать несколько изображений.</p><div className="newsGalleryPreview">{draft.gallery.map((url, index) => <div key={`${url}-${index}`}><PublicImage sizes="(max-width: 700px) 90vw, 320px" direct={Boolean(draft.vkId)} src={url} alt=""/><button onClick={() => setDraft({ ...draft, gallery: draft.gallery.filter((_, item) => item !== index) })}>×</button></div>)}</div><label className="newsFileButton">{uploading === "gallery" ? "Загружаю…" : "+ Добавить фотографии"}<input type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif" onChange={(event) => uploadGallery(event.target.files)}/></label></section>
-        <section><h3>Видео</h3><p>Вставьте ссылку на клип VK — видео останется в VK. Обложка появится при проверке или сохранении, если доступна. Также поддерживаются YouTube, Rutube и файлы до 150 МБ.</p>{draft.videoUrl && draft.videoUrl.startsWith("/uploads/") ? <video className="newsVideoPreview" src={draft.videoUrl} controls /> : null}<input value={draft.videoUrl} onChange={(event) => { setDraft({ ...draft, videoUrl: event.target.value }); setPreviewNotice(""); }} aria-label="Ссылка на видео" placeholder="https://vk.ru/clip-…"/>{vkNewsVideo(draft.videoUrl) ? <><button type="button" disabled={previewBusy} onClick={previewVk}>{previewBusy ? "Проверяю VK…" : "Проверить VK и получить обложку"}</button>{previewNotice ? <p role="status">{previewNotice}</p> : null}<NewsVideo key={draft.videoUrl} source={draft.videoUrl} title={draft.title || "Клип VK"} poster={draft.imageUrl} /></> : null}<label className="newsFileButton secondary">{uploading === "video" ? "Загружаю…" : "Загрузить видеофайл"}<input type="file" accept="video/mp4,video/webm,video/quicktime" onChange={(event) => event.target.files?.[0] && upload(event.target.files[0], "video")}/></label>{draft.videoUrl ? <button className="newsRemoveMedia" onClick={() => setDraft({ ...draft, videoUrl: "" })}>Убрать видео</button> : null}
+        <section><h3>Видео</h3><p>Вставьте ссылку на клип VK — видео останется в VK. Обложка появится при проверке или сохранении, если доступна. Также поддерживаются YouTube, Rutube и файлы до 150 МБ.</p>{draft.videoUrl && draft.videoUrl.startsWith("/uploads/") ? <video className="newsVideoPreview" src={draft.videoUrl} controls /> : null}<input value={draft.videoUrl} onChange={(event) => { setDraft(changeVideo(draft,event.target.value)); setPreviewNotice(""); }} aria-label="Ссылка на видео" placeholder="https://vk.ru/clip-…"/>{vkNewsVideo(draft.videoUrl) ? <><button type="button" disabled={previewBusy} onClick={previewVk}>{previewBusy ? "Проверяю VK…" : "Проверить VK и получить обложку"}</button>{previewNotice ? <p role="status">{previewNotice}</p> : null}<NewsVideo key={draft.videoUrl} source={draft.videoUrl} title={draft.title || "Клип VK"} poster={draft.imageUrl} /></> : null}<label className="newsFileButton secondary">{uploading === "video" ? "Загружаю…" : "Загрузить видеофайл"}<input type="file" accept="video/mp4,video/webm,video/quicktime" onChange={(event) => event.target.files?.[0] && upload(event.target.files[0], "video")}/></label>{draft.videoUrl ? <button className="newsRemoveMedia" onClick={() => setDraft(changeVideo(draft,""))}>Убрать видео</button> : null}
         {draft.extraVideos?.map((src,i)=><div key={src+i}>
           <NewsVideo source={src} title={"Видео "+(i+2)}/>
           <button type="button" className="newsRemoveMedia" onClick={()=>setDraft({...draft,extraVideos:draft.extraVideos?.filter((_,j)=>i!==j)})}>Убрать видео {i+2}</button>

@@ -26,7 +26,10 @@ export const POST = withAdmin(async (req: NextRequest) => {
     });
   } catch (e) {
     const response = failure(e);
-    response.headers.set("X-Import-Result", response.status === 422 ? "skipped" : "failed");
+    response.headers.set(
+      "X-Import-Result",
+      response.status === 422 || response.status === 409 ? "skipped" : "failed",
+    );
     return response;
   }
 });

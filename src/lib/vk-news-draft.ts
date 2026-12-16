@@ -6,6 +6,31 @@ export function needsEditor({ title, excerpt }: { title: string; excerpt: string
   return !meaningful(title) || !meaningful(excerpt) || title.trim().toLowerCase() === excerpt.trim().toLowerCase();
 }
 export type Mention = { field: "title" | "excerpt" | "body"; label: string; target: string; occurrence: number };
+type ArticleFields = Record<Mention["field"], string | null>;
+// A plain-text editor cannot distinguish identical names after deletion or reordering.
+export function retainMentions(
+  mentions: unknown,
+  before: ArticleFields,
+  after: Partial<ArticleFields>,
+): Mention[] {
+  if (!Array.isArray(mentions)) return [];
+  return (mentions as Mention[]).filter(({ field, label, occurrence }) => {
+    const oldText = before[field] ?? "";
+    const newText = after[field] === undefined ? oldText : (after[field] ?? "");
+    if (oldText === newText) return true;
+    const index = newText.indexOf(label);
+    if (
+      occurrence !== 0 ||
+      index < 0 ||
+      index !== newText.lastIndexOf(label) ||
+      oldText.indexOf(label) !== oldText.lastIndexOf(label)
+    )
+      return false;
+    const word = /[\p{L}\p{N}_]/u;
+    return !word.test(newText[index - 1] ?? "") && !word.test(newText[index + label.length] ?? "");
+  });
+}
+
 export function prepareText(input: string, links: string[]) {
   const spans: { start: number; label: string; target: string }[] = [];
   let removed = 0;
