@@ -10,6 +10,7 @@ export const dynamic = "force-dynamic";
 const date = (value: Date | null) =>
   value
     ? new Intl.DateTimeFormat("ru-RU", {
+        timeZone: "Europe/Moscow",
         day: "numeric",
         month: "long",
         year: "numeric",

@@ -1,3 +1,4 @@
+import {articleText,VkSource} from "@/components/vk-article";
 import { NewsVideo } from "@/components/news-video";
 import { PublicImage } from "@/components/public-image";
 import Link from "next/link";
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
 const publishedDate = (value: Date | null) =>
   value
     ? new Intl.DateTimeFormat("ru-RU", {
-        day: "numeric",
+        timeZone:"Europe/Moscow", day: "numeric",
         month: "long",
         year: "numeric",
       }).format(value)
@@ -28,6 +29,7 @@ export default async function NewsArticlePage({ params }: { params: Promise<{ sl
   const article = await prisma.news.findFirst({ where: { slug: decodedSlug, isPublished: true } });
   if (!article) notFound();
 
+  const render = (text:string)=>article.vkSource?articleText(text,article.vkMentions):text;
   const gallery = galleryItems(article.gallery);
   const related = await prisma.news.findMany({
     where: { isPublished: true, id: { not: article.id } },
@@ -46,11 +48,11 @@ export default async function NewsArticlePage({ params }: { params: Promise<{ sl
               <span>{article.category}</span>
               <time>{publishedDate(article.publishedAt)}</time>
             </div>
-            <h1>{article.title}</h1>
-            {article.excerpt ? <p>{article.excerpt}</p> : null}
+            <h1>{render(article.title)}</h1>
+            {article.excerpt ? <p>{render(article.excerpt)}</p> : null}
           </header>
 
-          {article.imageUrl && !article.videoUrl ? (
+          {article.imageUrl && (!article.videoUrl || article.vkSource) ? (
             <div className="newsArticleCover shell">
               <PublicImage priority width={1280} height={720} sizes="(max-width: 1000px) 92vw, 1180px" src={article.imageUrl} alt={article.title} />
             </div>
@@ -58,15 +60,15 @@ export default async function NewsArticlePage({ params }: { params: Promise<{ sl
 
           <div className="newsArticleBody shell">
             {article.body ? (
-              article.body.split(/\n{2,}/).map((paragraph, index) => <p key={index}>{paragraph}</p>)
+              article.body.split(/\n{2,}/).map((paragraph, index) => <p key={index}>{render(paragraph)}</p>)
             ) : (
-              <p>{article.excerpt}</p>
+              null
             )}
           </div>
 
           {article.videoUrl ? <section className="newsArticleMedia shell">
             <div className="newsArticleSectionTitle"><span>ВИДЕО</span><h2>Смотреть</h2></div>
-            <NewsVideo source={article.videoUrl} title={article.title} poster={article.imageUrl} />
+            {[article.videoUrl,...article.extraVideos].map((src,i)=><NewsVideo key={src+i} source={src} title={article.title} poster={i===0?article.imageUrl:null} />)}
           </section> : null}
           {gallery.length ? (
             <section className="newsArticleMedia shell">
@@ -84,6 +86,7 @@ export default async function NewsArticlePage({ params }: { params: Promise<{ sl
             </section>
           ) : null}
 
+          {article.vkSource && <VkSource source={article.vkSource}/>}
         </article>
 
         {related.length ? (

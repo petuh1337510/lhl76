@@ -1,0 +1,203 @@
+.tabs,
+.feed header,
+.row,
+.tools,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.tabs {
+  margin: 12px 0 20px;
+}
+.tabs button,
+.feed button,
+.tools input,
+.tools select {
+  font: inherit;
+  border: 1px solid var(--admin-control-line);
+  border-radius: 10px;
+  padding: 10px 15px;
+  background: var(--admin-surface);
+  color: var(--admin-ink);
+  font-size: 14px;
+  cursor: pointer;
+}
+.tabs button[aria-pressed="true"],
+.feed button.primary,
+.feed button:hover:not(:disabled) {
+  background: var(--admin-accent);
+  color: white;
+  border-color: var(--admin-link);
+}
+.feed {
+  display: grid;
+  gap: 14px;
+  color: var(--admin-ink);
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.feed header {
+  justify-content: space-between;
+}
+.feed h2,
+.feed p {
+  margin: 0;
+}
+.feed article,
+.tools,
+.report {
+  background: var(--admin-surface);
+  border: 1px solid var(--admin-line-soft);
+  border-radius: 16px;
+  padding: 18px;
+}
+.feed button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.feed small {
+  color: var(--admin-muted);
+  font-weight: 600;
+}
+.feed [role="alert"],
+.copy p {
+  color: var(--admin-warning-ink);
+  font-size: 14px;
+}
+.copy {
+  display: grid;
+  flex: 1 1 270px;
+  gap: 7px;
+  min-width: 0;
+}
+.feed button.summary {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.45;
+  text-align: left;
+  overflow-wrap: anywhere;
+  border: none;
+  padding: 0;
+}
+.feed button.summary:hover:not(:disabled) {
+  color: var(--admin-link);
+  background: var(--admin-surface);
+}
+.thumb img {
+  width: 112px;
+  height: 90px;
+  border-radius: 10px;
+  object-fit: cover;
+}
+.detail {
+  margin-top: 16px;
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.detail p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.detail > div:first-of-type {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 10px;
+}
+.detail img {
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+}
+.feed a {
+  color: var(--admin-link);
+  font-weight: 600;
+}
+@media (max-width: 600px) {
+  .feed article,
+  .tools {
+    padding: 12px;
+  }
+  .thumb img {
+    width: 82px;
+    height: 65px;
+  }
+  .copy {
+    flex-basis: 100%;
+  }
+  .tools input,
+  .tools select {
+    width: 100%;
+    min-width: 0;
+  }
+  .tabs button,
+  .feed button {
+    padding: 10px;
+  }
+}
+.row + .actions {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--admin-line-soft);
+}
+.feed .copy .excerpt {
+  font-size: 14px;
+  color: var(--admin-muted);
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.feed .copy p:not(.excerpt) {
+  color: var(--admin-warning-ink);
+}
+.feed .actions label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.feed input[type="checkbox"] {
+  accent-color: var(--admin-accent);
+  width: 18px;
+  height: 18px;
+}
+.feed article,
+.report,
+.detail {
+  overflow-wrap: anywhere;
+}
+.report li {
+  margin: 8px 0;
+}
+.report button {
+  margin-right: 8px;
+}
+@media (max-width: 600px) {
+  .tools {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .tools > input,
+  .tools select {
+    grid-column: span 2;
+  }
+  .feed .tools input[type="date"] {
+    padding: 6px 3px;
+    font-size: 12px;
+  }
+  .feed .tools label {
+    min-width: 0;
+  }
+  .feed h2 {
+    font-size: 16px;
+  }
+  .feed header {
+    gap: 4px;
+  }
+  .row + .actions small {
+    flex-basis: 100%;
+  }
+}

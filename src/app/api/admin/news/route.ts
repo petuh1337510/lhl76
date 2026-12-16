@@ -53,27 +53,30 @@ async function handlePATCH(request: NextRequest) {
     return NextResponse.json({ error: "Укажите ссылку на клип/видео VK, YouTube, Rutube или загрузите видеофайл" }, { status: 400 });
   }
   if (!body.id) return NextResponse.json({ error: "Новость не выбрана" }, { status: 400 });
+  if (body.extraVideos !== undefined && (!Array.isArray(body.extraVideos) || body.extraVideos.length>50 || body.extraVideos.some((src:unknown)=>!vkNewsVideo(src)))) return NextResponse.json({error:"Проверьте дополнительные видео ВК"},{status:400});
   const current = await prisma.news.findUnique({ where: { id: body.id } });
   if (!current) return NextResponse.json({ error: "Новость не найдена" }, { status: 404 });
+  if (current.vkSource && ([body.title,body.excerpt].some(value=> value!==undefined && (typeof value!=="string"||!value.trim())))) return NextResponse.json({error:"Заполните заголовок и короткое описание"},{status:400});
   const isPublished = typeof body.isPublished === "boolean"
     ? body.isPublished
     : body.status
       ? body.status === "PUBLISHED"
       : current.isPublished;
-  const videoUrl = typeof body.videoUrl === "string" ? body.videoUrl.trim() : current.videoUrl;
+  const videos = [typeof body.videoUrl === "string" ? body.videoUrl.trim() : current.videoUrl, ...(body.extraVideos ?? current.extraVideos ?? [])].filter(Boolean);
+  const videoUrl = videos[0] ?? "";
   const imageUrl = typeof body.imageUrl === "string" ? body.imageUrl.trim() : current.imageUrl;
-  const autoCover = !imageUrl && vkNewsVideo(videoUrl) ? (await getVkNewsPreview(videoUrl!))?.thumbnail : null;
+  const autoCover = !current.vkSource && !imageUrl && vkNewsVideo(videoUrl) ? (await getVkNewsPreview(videoUrl!))?.thumbnail : null;
   const item = await prisma.news.update({
     where: { id: current.id },
     data: {
       isPublished,
-      publishedAt: isPublished ? current.publishedAt ?? new Date() : null,
+      publishedAt: isPublished ? current.vkPublishedAt ?? current.publishedAt ?? new Date() : null,
       ...(typeof body.title === "string" ? { title: body.title.trim() } : {}),
       ...(typeof body.category === "string" ? { category: body.category.trim() || "Новости" } : {}),
       ...(typeof body.excerpt === "string" ? { excerpt: body.excerpt.trim() } : {}),
       ...(typeof body.body === "string" ? { body: body.body.trim() || null } : {}),
       ...(typeof body.imageUrl === "string" || autoCover ? { imageUrl: imageUrl || autoCover || null } : {}),
-      ...(typeof body.videoUrl === "string" ? { videoUrl: body.videoUrl.trim() || null } : {}),
+      ...(typeof body.videoUrl === "string" || body.extraVideos ? { videoUrl: videoUrl || null, extraVideos:videos.slice(1) } : {}),
       ...(Array.isArray(body.gallery) ? { gallery: body.gallery.filter((item: unknown) => typeof item === "string") } : {}),
     },
   });

@@ -535,6 +535,10 @@ model LegacyImportMap {
 }
 
 model News {
+  vkSource      String?   @unique
+  vkPublishedAt DateTime?
+  vkMentions    Json?
+  extraVideos   String[]  @default([])
   id          String    @id @default(uuid())
   slug        String    @unique
   title       String
