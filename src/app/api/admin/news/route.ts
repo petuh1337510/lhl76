@@ -2,7 +2,7 @@ import { retainMentions } from "@/lib/vk-news-draft";
 import { newsVideoFields } from "@/lib/news-video-fields";
 import { newsVideoSource } from "@/lib/news-video";
 import { resolveNewsCover } from "@/lib/news-cover";
-import { remoteImageUrl } from "@/lib/remote-image-policy";
+import { safeEditorialUrl } from "@/lib/editorial-url";
 import { withAdmin } from "@/lib/admin-guard";
 import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
@@ -17,8 +17,13 @@ async function handleGET() {
   return NextResponse.json({ items });
 }
 
+function invalidGallery(gallery: unknown) {
+  return gallery !== undefined && (!Array.isArray(gallery) || gallery.some((src) => !safeEditorialUrl(src)));
+}
 async function handlePOST(request: NextRequest) {
   const body = await request.json();
+  if (invalidGallery(body.gallery))
+    return NextResponse.json({ error: "Проверьте адреса фотографий" }, { status: 400 });
   if (
     body.videoUrl !== undefined &&
     body.videoUrl !== "" &&
@@ -40,7 +45,8 @@ async function handlePOST(request: NextRequest) {
       .replace(/^-|-$/g, "")
       .slice(0, 70) || "news";
   const isPublished = body.status === "PUBLISHED";
-  const imageUrl = await resolveNewsCover({
+  const cover = await resolveNewsCover({
+    coverMode: body.coverMode,
     imageUrl: body.imageUrl?.trim(),
     videoUrl: body.videoUrl,
     coverRemoved: body.coverRemoved === true,
@@ -52,9 +58,9 @@ async function handlePOST(request: NextRequest) {
       excerpt: body.excerpt.trim(),
       body: body.body?.trim() || null,
       category: body.category?.trim() || "Новости",
-      imageUrl,
+      ...cover,
       videoUrl: body.videoUrl?.trim() || null,
-      gallery: Array.isArray(body.gallery) ? body.gallery.filter((item: unknown) => typeof item === "string") : [],
+      gallery: body.gallery ?? [],
       isPublished,
       publishedAt: isPublished ? new Date() : null,
     },
@@ -65,6 +71,8 @@ async function handlePOST(request: NextRequest) {
 
 async function handlePATCH(request: NextRequest) {
   const body = await request.json();
+  if (invalidGallery(body.gallery))
+    return NextResponse.json({ error: "Проверьте адреса фотографий" }, { status: 400 });
   if (body.videoUrl !== undefined && body.videoUrl !== null && typeof body.videoUrl !== "string")
     return NextResponse.json({ error: "Проверьте ссылку на видео" }, { status: 400 });
   if (!body.id) return NextResponse.json({ error: "Новость не выбрана" }, { status: 400 });
@@ -91,15 +99,16 @@ async function handlePATCH(request: NextRequest) {
   const videoUrl = videos ? videos.videoUrl : current.videoUrl;
   const requested = typeof body.imageUrl === "string" ? body.imageUrl.trim() : current.imageUrl;
   const stalePreview =
-    videoUrl !== current.videoUrl && requested === current.imageUrl && remoteImageUrl(requested || "");
-  const imageUrl =
+    videoUrl !== current.videoUrl && requested === current.imageUrl && current.coverMode === "video";
+  const cover =
     changed || typeof body.imageUrl === "string"
       ? await resolveNewsCover({
           imageUrl: stalePreview ? null : requested,
+          coverMode: body.coverMode ?? current.coverMode,
           videoUrl,
           coverRemoved: body.coverRemoved === true,
         })
-      : current.imageUrl;
+      : current;
   const changes = {
     ...(typeof body.title === "string" ? { title: body.title.trim() } : {}),
     ...(typeof body.excerpt === "string" ? { excerpt: body.excerpt.trim() } : {}),
@@ -115,11 +124,10 @@ async function handlePATCH(request: NextRequest) {
         ? { vkMentions: retainMentions(current.vkMentions, current, changes) }
         : {}),
       ...(typeof body.category === "string" ? { category: body.category.trim() || "Новости" } : {}),
-      ...(imageUrl !== current.imageUrl ? { imageUrl } : {}),
+      ...(cover.imageUrl !== current.imageUrl ? { imageUrl: cover.imageUrl } : {}),
+      ...(cover.coverMode !== current.coverMode ? { coverMode: cover.coverMode } : {}),
       ...videos,
-      ...(Array.isArray(body.gallery)
-        ? { gallery: body.gallery.filter((item: unknown) => typeof item === "string") }
-        : {}),
+      ...(body.gallery !== undefined ? { gallery: body.gallery } : {}),
     },
   });
   invalidateHomeEditorial();

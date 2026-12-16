@@ -535,6 +535,7 @@ model LegacyImportMap {
 }
 
 model News {
+  coverMode     String?
   vkSource      String?   @unique
   vkPublishedAt DateTime?
   vkMentions    Json?

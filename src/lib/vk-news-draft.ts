@@ -1,3 +1,9 @@
+import type { WallPost } from "./integrations/vk-wall";
+import { safeEditorialUrl } from "./editorial-url";
+export function mentionHref(target: string) {
+  if (/^(id|club|public|event)\d+$/.test(target)) return "https://vk.ru/" + target;
+  return target.startsWith("https://") ? safeEditorialUrl(target) : null;
+}
 export function importStatus(news: { isPublished: boolean } | null) {
   return news ? (news.isPublished ? "published" : "draft") : "new";
 }
@@ -39,11 +45,14 @@ export function prepareText(input: string, links: string[]) {
     .trim()
     .replace(/(?:^|\s)(?:#[\p{L}\p{N}_]+(?:\s+|$))+$/u, "")
     .trim()
-    .replace(/\[((?:club|id|public|event)\d+)\|([^\]\n]+)\]/gu, (match, target, label, offset) => {
-      spans.push({ start: offset - removed, label, target });
-      removed += match.length - label.length;
-      return label;
-    });
+    .replace(
+      /\[((?:club|id|public|event)\d+|https?:\/\/[^\s|\]\[]+)\|([^\]\n]+)\]/gu,
+      (match, target, label, offset) => {
+        if (mentionHref(target)) spans.push({ start: offset - removed, label, target });
+        removed += match.length - label.length;
+        return label;
+      },
+    );
   function prefix(value: string, limit: number, offset: number) {
     const chars = Array.from(value);
     if (chars.length <= limit) return value;
@@ -68,4 +77,18 @@ export function prepareText(input: string, links: string[]) {
     return { field, label, target, occurrence: text.slice(offset, index).split(label).length - 1 };
   });
   return { mentions, draft: { title, excerpt, body, category: "Новости", status: "DRAFT" as const } };
+}
+export function preparePost(post: WallPost) {
+  const { draft, mentions } = prepareText(post.text, post.links);
+  return {
+    mentions,
+    draft: {
+      ...draft,
+      videoUrl: post.videos[0] ?? "",
+      extraVideos: post.videos.slice(1),
+      imageUrl: post.thumbnail ?? "",
+      coverMode: post.photos.length ? "image" : post.videoCover ? "video" : null,
+      gallery: post.photos.slice(1),
+    },
+  };
 }

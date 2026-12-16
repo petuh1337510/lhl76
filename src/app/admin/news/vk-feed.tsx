@@ -59,7 +59,7 @@ export function VkFeed({
   setSaving: (busy: boolean) => void;
   refresh: () => Promise<Linked[]>;
 }) {
-  const [selected, select] = useState<number[]>([]);
+  const [selected, select] = useState<Reviewed[]>([]);
   const [report, setReport] = useState<Outcome[]>([]);
   const [total, setTotal] = useState(0);
   async function publishSelected(batch: Reviewed[]) {
@@ -73,7 +73,7 @@ export function VkFeed({
         results.push(await publish(post));
         setReport([...results]);
       }
-      select(results.filter((r) => r.result === "failed").map((r) => r.id));
+      select(results.filter((r) => r.result === "failed").map(({ id, version }) => ({ id, version })));
       await refresh();
     } catch {
       setError("Не удалось обновить статусы. Обновите страницу.");
@@ -81,8 +81,11 @@ export function VkFeed({
       setSaving(false);
     }
   }
+  function editPost(post: Card) {
+    prepare({ ...post.draft, vkId: post.id, vkVersion: post.version });
+  }
   async function publishOrEdit(post: Card) {
-    if (needsEditor(post.draft)) return prepare({ ...post.draft, vkId: post.id, vkVersion: post.version });
+    if (needsEditor(post.draft)) return editPost(post);
     await publishSelected([post]);
   }
   const [posts, setPosts] = useState<Card[]>([]);
@@ -154,8 +157,9 @@ export function VkFeed({
   }, [items]);
   const currentStatus = new URLSearchParams(criteria.current).get("status");
   const visible = posts.filter(({ news }) => !currentStatus || currentStatus === importStatus(news));
-  const eligible = visible.filter((post) => !post.news).map((p) => p.id);
-  const picked = eligible.filter((id) => selected.includes(id));
+  const eligible = visible.filter((post) => !post.news).map(({ id, version }) => ({ id, version }));
+  const versions = new Map(selected.map(({ id, version }) => [id, version]));
+  const picked = eligible.filter(({ id, version }) => versions.get(id) === version);
   const failures = report.filter((r) => r.result === "failed");
   return (
     <section className={styles.feed} aria-label="Лента ВК">
@@ -223,7 +227,7 @@ export function VkFeed({
           <button
             className={styles.primary}
             disabled={saving || !picked.length}
-            onClick={() => publishSelected(visible.filter((p) => picked.includes(p.id)))}
+            onClick={() => publishSelected(picked)}
           >
             Опубликовать выбранные ({picked.length})
           </button>
@@ -265,9 +269,13 @@ export function VkFeed({
                 type="checkbox"
                 aria-label={"Выбрать пост " + post.id}
                 disabled={saving}
-                checked={picked.includes(post.id)}
+                checked={versions.get(post.id) === post.version}
                 onChange={(e) =>
-                  select(e.target.checked ? [...picked, post.id] : picked.filter((id) => id !== post.id))
+                  select(
+                    e.target.checked
+                      ? [...picked, { id: post.id, version: post.version }]
+                      : picked.filter(({ id }) => id !== post.id),
+                  )
                 }
               />
             )}
@@ -327,10 +335,7 @@ export function VkFeed({
                 <button className={styles.primary} disabled={saving} onClick={() => publishOrEdit(post)}>
                   Опубликовать
                 </button>
-                <button
-                  disabled={saving}
-                  onClick={() => prepare({ ...post.draft, vkId: post.id, vkVersion: post.version })}
-                >
+                <button disabled={saving} onClick={() => editPost(post)}>
                   Редактировать
                 </button>
               </>

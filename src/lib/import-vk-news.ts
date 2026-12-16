@@ -1,8 +1,8 @@
 import { resolveNewsCover } from "./news-cover";
-import { needsEditor, retainMentions } from "./vk-news-draft";
+import { needsEditor, retainMentions, preparePost } from "./vk-news-draft";
 import { z } from "zod";
 import { prisma } from "./prisma";
-import { readPost, wallKey, WallError, preparePost } from "./integrations/vk-wall";
+import { readPost, wallKey, WallError } from "./integrations/vk-wall";
 import { createWithPhotos, preparePhotos, currentPhoto } from "./vk-news-photos";
 import { newsVideoFields } from "./news-video-fields";
 
@@ -72,7 +72,7 @@ export async function importPost(payload: unknown) {
         body: body || null,
         category,
         ...videos,
-        imageUrl: resolvedCover,
+        ...resolvedCover,
         gallery: photos,
         vkSource,
         vkPublishedAt,

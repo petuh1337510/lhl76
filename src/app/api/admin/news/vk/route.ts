@@ -1,7 +1,8 @@
 import { importPost } from "@/lib/import-vk-news";
 import { NextRequest, NextResponse } from "next/server";
 import { withAdmin } from "@/lib/admin-guard";
-import { readWall, WallError } from "@/lib/integrations/vk-wall";
+import { readWall } from "@/lib/read-vk-news";
+import { WallError } from "@/lib/integrations/vk-wall";
 
 function failure(e: unknown) {
   if (e instanceof WallError) return NextResponse.json({ error: e.message }, { status: e.status });

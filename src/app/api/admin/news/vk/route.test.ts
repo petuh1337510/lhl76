@@ -1,6 +1,20 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { GET, POST } from "./route";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import sharp from "sharp";
+async function withPhotoDirectory(check: (dir: string) => Promise<void>) {
+  const dir = await mkdtemp(join(tmpdir(), "vk-photo-"));
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(dir);
+  try {
+    await check(dir);
+  } finally {
+    cwd.mockRestore();
+    await rm(dir, { recursive: true, force: true });
+  }
+}
 const state = vi.hoisted(() => ({
   role: "ADMIN" as string | null,
   photo: vi.fn(),
@@ -153,25 +167,20 @@ it("совмещает статус с поиском и возвращает р
   expect(duplicate.status).toBe(200);
   expect(await duplicate.json()).toMatchObject(existing);
 });
-it("сохраняет обложку в WebP один раз для двух постов, без оригинала", async () => {
-  const { mkdtemp, readFile, readdir, rm } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const sharp = (await import("sharp")).default;
-  const dir = await mkdtemp(join(tmpdir(), "vk-photo-"));
-  const cwd = vi.spyOn(process, "cwd").mockReturnValue(dir);
-  const src = "https://sun9-1.userapi.com/1.jpg";
-  const row = {
-    ...post,
-    attachments: [{ type: "photo", photo: { sizes: [{ url: src, width: 2000, height: 1000 }] } }],
-  };
-  state.fetch.mockResolvedValueOnce(vk([row])).mockResolvedValueOnce(vk([{ ...row, id: 51 }]));
-  state.photo.mockResolvedValue(
-    await sharp({ create: { width: 2000, height: 1000, channels: 3, background: "red" } })
-      .jpeg()
-      .toBuffer(),
-  );
-  try {
+it("сохраняет обложку в WebP один раз для двух постов, без оригинала", () =>
+  withPhotoDirectory(async (dir) => {
+    const src = "https://sun9-1.userapi.com/1.jpg";
+    const row = {
+      ...post,
+      attachments: [{ type: "photo", photo: { sizes: [{ url: src, width: 2000, height: 1000 }] } }],
+    };
+    state.fetch.mockResolvedValueOnce(vk([row])).mockResolvedValueOnce(vk([{ ...row, id: 51 }]));
+    state.photo.mockResolvedValue(
+      await sharp({ create: { width: 2000, height: 1000, channels: 3, background: "red" } })
+        .jpeg()
+        .toBuffer(),
+    );
+
     const first = await (await save(await reviewed(row))).json();
     expect(first.imageUrl).toMatch(/^\/uploads\/news\/.+\.webp$/);
     expect((await (await save(await reviewed({ ...row, id: 51 }))).json()).imageUrl).toEqual(first.imageUrl);
@@ -181,11 +190,7 @@ it("сохраняет обложку в WebP один раз для двух п
       height: 960,
       format: "webp",
     });
-  } finally {
-    cwd.mockRestore();
-    await rm(dir, { recursive: true, force: true });
-  }
-});
+  }));
 it("сохраняет несколько роликов с вертикальным клипом и без локальных видеофайлов", async () => {
   const record = {
     ...post,
@@ -315,6 +320,21 @@ it("требует просмотренную версию и останавли
     expect((await r.json()).error).toContain("Обновите ленту");
   }
 });
+it("проверяет смену обложки видео, допуская обновление подписи CDN", async () => {
+  const row = (url: string) => ({
+    ...post,
+    attachments: [{ type: "video", video: { id: 5, owner_id: owner, image: [{ width: 800, height: 450, url }] } }],
+  });
+  const base = "https://sun.userapi.com/";
+  const original = await reviewed(row(base + "a.jpg?key=1"));
+  state.fetch
+    .mockResolvedValueOnce(vk([row("https://other.userapi.com/a.jpg")]))
+      .mockResolvedValueOnce(vk([row(base + "b.jpg")]))
+    .mockResolvedValueOnce(vk([row(base + "a.jpg?key=2")]));
+  expect((await save(original)).status).toBe(409);
+    expect((await save(original)).status).toBe(409);
+  expect((await save(original)).status).toBe(201);
+});
 it("при удалении или замене видео сбрасывает только автоматическое превью", async () => {
   const src = "https://sun.userapi.com/old.jpg";
   const row = {
@@ -366,28 +386,23 @@ it("при ручной правке до импорта не переносит
     { field: "excerpt", label: "Танках", target: "club4", occurrence: 0 },
   ]);
 });
-it("ошибка создания новости не оставляет новые файлы и не удаляет общее фото", async () => {
-  const { mkdtemp, readFile, readdir, rm } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const sharp = (await import("sharp")).default;
-  const dir = await mkdtemp(join(tmpdir(), "vk-photo-failure-"));
-  const cwd = vi.spyOn(process, "cwd").mockReturnValue(dir);
-  const photo = (id: number) => ({
-    type: "photo",
-    photo: { id, sizes: [{ width: 40, height: 30, url: "https://sun.userapi.com/" + id + ".jpg" }] },
-  });
-  const first = { ...post, attachments: [photo(1)] };
-  const second = { ...post, id: 51, attachments: [photo(1), photo(2)] };
-  state.fetch.mockResolvedValueOnce(vk([first])).mockResolvedValueOnce(vk([second]));
-  state.photo.mockImplementation(async (url: URL) =>
-    sharp({
-      create: { width: 40, height: 30, channels: 3, background: url.pathname === "/1.jpg" ? "red" : "blue" },
-    })
-      .jpeg()
-      .toBuffer(),
-  );
-  try {
+it("ошибка создания новости не оставляет новые файлы и не удаляет общее фото", () =>
+  withPhotoDirectory(async (dir) => {
+    const photo = (id: number) => ({
+      type: "photo",
+      photo: { id, sizes: [{ width: 40, height: 30, url: "https://sun.userapi.com/" + id + ".jpg" }] },
+    });
+    const first = { ...post, attachments: [photo(1)] };
+    const second = { ...post, id: 51, attachments: [photo(1), photo(2)] };
+    state.fetch.mockResolvedValueOnce(vk([first])).mockResolvedValueOnce(vk([second]));
+    state.photo.mockImplementation(async (url: URL) =>
+      sharp({
+        create: { width: 40, height: 30, channels: 3, background: url.pathname === "/1.jpg" ? "red" : "blue" },
+      })
+        .jpeg()
+        .toBuffer(),
+    );
+
     const item = await (await save(await reviewed(first))).json();
     const before = await readFile(join(dir, "public", item.imageUrl));
     state.create.mockRejectedValueOnce(new Error("simulated DB failure"));
@@ -407,11 +422,7 @@ it("ошибка создания новости не оставляет нов�
       expect(await readdir(join(dir, "public/uploads/news"))).toHaveLength(persisted ? 2 : 1);
       expect(await readFile(join(dir, "public", item.imageUrl))).toEqual(before);
     }
-  } finally {
-    cwd.mockRestore();
-    await rm(dir, { recursive: true, force: true });
-  }
-});
+  }));
 it("обычная загрузка и импорт фото делят два места и освобождают их после сбоя", async () => {
   const { withAdmin } = await import("@/lib/admin-guard");
   let release!: () => void, started!: () => void;

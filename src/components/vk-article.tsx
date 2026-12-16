@@ -1,4 +1,4 @@
-import type { Mention } from "@/lib/vk-news-draft";
+import { mentionHref, type Mention } from "@/lib/vk-news-draft";
 import { safeEditorialUrl } from "@/lib/editorial-url";
 
 function trimLink(token: string) {
@@ -20,10 +20,12 @@ function trimLink(token: string) {
 export function articleText(text: string, mentions: unknown, field: Mention["field"]) {
   const spans: { start: number; label: string; href: string }[] = [];
   for (const m of (Array.isArray(mentions) ? mentions : []) as Mention[]) {
-    if (m.field !== field || !m.label || !/^(id|club|public|event)\d+$/.test(m.target)) continue;
+    if (m.field !== field || !m.label || typeof m.target !== "string") continue;
+    const href = mentionHref(m.target);
+    if (!href) continue;
     let start = text.indexOf(m.label);
     for (let i = 0; i < m.occurrence && start >= 0; i++) start = text.indexOf(m.label, start + m.label.length);
-    if (start >= 0) spans.push({ start, label: m.label, href: "https://vk.ru/" + m.target });
+    if (start >= 0) spans.push({ start, label: m.label, href });
   }
   for (const match of text.matchAll(/https:\/\/[^\s<>"']+/gi)) {
     const label = trimLink(match[0]);

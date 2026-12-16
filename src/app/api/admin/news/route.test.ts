@@ -76,6 +76,31 @@ it("подбирает отсутствующую обложку при сохр
   const cleared = await PATCH(request({ id: "test", videoUrl: clip, imageUrl: "", coverRemoved: true }));
   expect((await cleared.json()).imageUrl).toBeNull();
 });
+it("сохраняет отдельную обложку из ВК при добавлении первого видео", async () => {
+  const imageUrl = "https://sun.userapi.com/original.jpg";
+  m.current.mockResolvedValue({ id: "test", videoUrl: null, imageUrl });
+  const response = await PATCH(request({ id: "test", videoUrl: clip, imageUrl }));
+  expect(response.status).toBe(200);
+  expect(m.update.mock.calls[0][0].data).not.toHaveProperty("imageUrl");
+  expect(m.preview).not.toHaveBeenCalled();
+});
+it("не восстанавливает удалённую обложку после повторного открытия редактора", async () => {
+  const initial = { id: "test", videoUrl: clip, imageUrl: "https://sun.userapi.com/old.jpg", coverMode: "video" };
+  m.current.mockResolvedValue(initial);
+  const change = await (await PATCH(request({ id: "test", imageUrl: "", coverRemoved: true }))).json();
+  expect(change).toMatchObject({ imageUrl: null, coverMode: "removed" });
+  m.current.mockResolvedValue({ ...initial, ...change });
+  await PATCH(request({ id: "test", title: "Правка", imageUrl: "", videoUrl: clip }));
+  expect(m.preview).not.toHaveBeenCalled();
+  expect(m.update.mock.calls[1][0].data).not.toHaveProperty("imageUrl");
+});
+it("отклоняет недопустимые ссылки галереи при создании и изменении", async () => {
+  const data = { id: "test", title: "Матч", excerpt: "Счёт", gallery: ["/uploads/news/a.webp", "javascript:bad"] };
+  expect((await POST(request(data))).status).toBe(400);
+  expect((await PATCH(request(data))).status).toBe(400);
+  expect(m.update).not.toHaveBeenCalled();
+  expect(m.create).not.toHaveBeenCalled();
+});
 it("снимает старую новость с неподдерживаемой ссылкой и допускает правки текста без замены видео", async () => {
   const videoUrl = "/legacy-media/archive.mp4";
   m.current.mockResolvedValue({ id: "test", videoUrl, imageUrl: null, isPublished: true, extraVideos: [] });
