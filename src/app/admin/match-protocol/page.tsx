@@ -8,6 +8,7 @@ import { MatchRosterCard, MatchRosterEditor, matchJerseyNumber, type RosterPlaye
 import { completeGoalieStint, formatMatchTime, MatchGoalieStints, toSeconds, validMatchTime, type GoalieStint } from "./match-goalie-stints";
 import { PrintProtocol, readPrintDetails } from "./print-protocol";
 import { useProtocolAutosave } from "./use-protocol-autosave";
+import { MatchProtocolHistory } from "./match-protocol-history";
 import { EventFilters, EventTeamIdentity, isScoringGoal, MatchEventTables, type EventFilter } from "./match-events";
 import styles from "./match-protocol.module.css";
 import eventStyles from "./match-events.module.css";
@@ -80,6 +81,8 @@ export default function MatchProtocolPage() {
     [goals, setGoals] = useState<any[]>([]),
     [penalties, setPenalties] = useState<any[]>([]),
     [status, setStatus] = useState("SCHEDULED"),
+    [savedStatus, setSavedStatus] = useState("SCHEDULED"),
+    [editReason, setEditReason] = useState(""),
     [resultType, setResultType] = useState("NORMAL"),
     [technicalWinnerTeamEntryId, setTechnicalWinnerTeamEntryId] = useState(""),
     [homeScore, setHomeScore] = useState("0"),
@@ -148,6 +151,8 @@ export default function MatchProtocolPage() {
       ),
     );
     setStatus(v.status);
+    setSavedStatus(v.status);
+    setEditReason("");
     setResultType(v.resultType || "NORMAL");
     setTechnicalWinnerTeamEntryId(p.technicalWinnerTeamEntryId || "");
     setHomeScore(String(v.homeScore));
@@ -252,7 +257,8 @@ export default function MatchProtocolPage() {
     goals: technicalResult ? [] : goals.map(eventPayload),
     penalties: technicalResult ? [] : penalties.map(eventPayload),
   }) : null;
-  const getBlockedReason = (stints = goalieStints) => {
+  const getBlockedReason = (stints = goalieStints, reason?: string) => {
+    if (savedStatus === "FINAL" && !reason?.trim()) return "Укажите причину и сохраните правку завершённого матча.";
     if (technicalResult) return technicalWinnerTeamEntryId ? "" : "Выберите победителя для технического результата.";
     if (stints.some(stint => !completeGoalieStint(stint))) return "Заполните вратаря и время каждого отрезка.";
     if (timeouts.some(timeout => !validMatchTime(timeout.time || ""))) return "Заполните время тайм-аута.";
@@ -263,7 +269,9 @@ export default function MatchProtocolPage() {
 
   const { saveNow, saving, dirty, saveError, conflict } = useProtocolAutosave(match, draft, getBlockedReason, ({ response, latest, hasShootouts }) => {
     setHasSavedShootouts(hasShootouts);
+    setSavedStatus(response.status);
     if (!latest) return;
+    setEditReason("");
     setHomeScore(String(response.score.home));
     setAwayScore(String(response.score.away));
     if (response.periodScores) setPeriods([0, 1, 2].map(index => ({
@@ -456,7 +464,7 @@ export default function MatchProtocolPage() {
     ? readManualMatchScore({ home: Number(scoreEditor.home), away: Number(scoreEditor.away) })
     : null;
   const manualTie = Boolean(match.isPlayoff && enteredScore && enteredScore.home === enteredScore.away);
-  const saveScore = (score: ManualMatchScore | null) => saveNow({ status: "FINAL", manualScore: score }, () => {
+  const saveScore = (score: ManualMatchScore | null) => saveNow({ status: "FINAL", manualScore: score, editReason: editReason.trim() || undefined }, () => {
     setStatus("FINAL");
     setManualScore(score);
     setScoreEditor(null);
@@ -478,7 +486,7 @@ export default function MatchProtocolPage() {
     const incomplete = !technicalResult && nextStints.find(stint => !completeGoalieStint(stint));
     const validation = incomplete
       ? `Заполните отрезки команды «${teamName(incomplete.teamEntryId)}» во вкладке «События матча».`
-      : getBlockedReason(nextStints);
+      : getBlockedReason(nextStints, editReason);
     setRosterError(validation);
     if (validation) return;
     const teamIds = new Set<string>(entry.roster.map((row: any) => row.id));
@@ -486,7 +494,7 @@ export default function MatchProtocolPage() {
     const numberOverrides = { ...numbers };
     for (const id of teamIds) delete numberOverrides[id];
     Object.assign(numberOverrides, teamNumbers);
-    await saveNow({ rosterEntryIds, numberOverrides, goalieStints: nextStints }, () => {
+    await saveNow({ rosterEntryIds, numberOverrides, goalieStints: nextStints, editReason: editReason.trim() || undefined }, () => {
       setSelected(rosterEntryIds);
       setNumbers(numberOverrides);
       setGoalieStints(nextStints);
@@ -501,6 +509,7 @@ export default function MatchProtocolPage() {
           <a className="backButton" href="/admin/matches">← К матчам и календарю</a>
           <a className="protocolPublicLink" href={`/match/${encodeURIComponent(match.slug)}`} target="_blank" rel="noopener noreferrer">Публичная страница матча <span aria-hidden="true">↗</span></a>
         </nav>
+        <MatchProtocolHistory key={match.id} slug={match.slug} />
         {message && <p className="adminNotice">{message}</p>}
         {error && <p className="formError">{error}</p>}
         <header className={eventStyles.summary} aria-label="Табло матча">
@@ -549,10 +558,10 @@ export default function MatchProtocolPage() {
             {manualTie && <p className="formError" role="alert">Укажите итоговый счёт с победителем матча плей-офф.</p>}
             {(blockedReason || saveError) && <p className="formError" role="alert">{blockedReason || saveError}</p>}
             <footer>
-              {manualScore && <button type="button" disabled={saving || conflict || Boolean(blockedReason)}
+              {manualScore && <button type="button" disabled={saving || conflict || Boolean(getBlockedReason(undefined, editReason))}
                 onClick={() => void saveScore(null)}>Считать по голам</button>}
               <button type="button" disabled={saving} onClick={() => setScoreEditor(null)}>Отмена</button>
-              <button type="submit" disabled={!enteredScore || manualTie || saving || conflict || Boolean(blockedReason)}>Сохранить счёт</button>
+              <button type="submit" disabled={!enteredScore || manualTie || saving || conflict || Boolean(getBlockedReason(undefined, editReason))}>Сохранить счёт</button>
             </footer>
           </form>
         </AdminModal>}
@@ -1037,6 +1046,12 @@ export default function MatchProtocolPage() {
             timeouts={timeouts} shootouts={shootouts} note={note} staff={staff} referees={referees}
             details={printDetails} onDetailsChange={setPrintDetails} />}
         </MatchPanel>
+        {savedStatus === "FINAL" && <div className="adminForm">
+          <label>Причина изменения завершённого матча<textarea value={editReason} maxLength={1000}
+            onChange={(event) => setEditReason(event.target.value)} /></label>
+          <button type="button" disabled={!dirty || saving || conflict || Boolean(getBlockedReason(undefined, editReason))}
+            onClick={() => void saveNow({ editReason: editReason.trim() })}>Сохранить правку протокола</button>
+        </div>}
         <div className={`protocolSave ${styles.saveBar}`}>
           <span role={saveError ? "alert" : "status"}>
             {saveError || (saving ? "Сохраняем протокол…" : dirty && blockedReason ? blockedReason

@@ -4,14 +4,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ManualMatchScore } from "@/lib/domain/match-protocol";
 import type { GoalieStint } from "./match-goalie-stints";
 
-type SaveOverride = { status?: string; rosterEntryIds?: string[]; numberOverrides?: Record<string, string>; goalieStints?: GoalieStint[]; manualScore?: ManualMatchScore | null };
-type SavedProtocol = { updatedAt: string; score: { home: number; away: number }; periodScores?: { home: number; away: number }[] };
+type SaveOverride = { editReason?: string; status?: string; rosterEntryIds?: string[]; numberOverrides?: Record<string, string>; goalieStints?: GoalieStint[]; manualScore?: ManualMatchScore | null };
+type SavedProtocol = { updatedAt: string; status: string; score: { home: number; away: number }; periodScores?: { home: number; away: number }[] };
 type SaveNotice = { response: SavedProtocol; latest: boolean; hasShootouts: boolean };
 
 export function useProtocolAutosave(
   match: { id: string; updatedAt: string } | null,
   draft: string | null,
-  getBlockedReason: (goalieStints?: GoalieStint[]) => string,
+  getBlockedReason: (goalieStints?: GoalieStint[], editReason?: string) => string,
   onSaved: (notice: SaveNotice) => void,
 ) {
   const matchId = match?.id;
@@ -31,8 +31,8 @@ export function useProtocolAutosave(
     const active = session.current;
     const original = current.current.draft;
     if (!active || !original || current.current.matchId !== active.matchId || inFlight.current || active.conflict) return false;
-    const { goalieStints, manualScore, ...changes } = override ?? {};
-    if (current.current.getBlockedReason(goalieStints)) return false;
+    const { goalieStints, manualScore, editReason, ...changes } = override ?? {};
+    if (current.current.getBlockedReason(goalieStints, editReason)) return false;
     const payload = { ...JSON.parse(original), ...changes };
     if (goalieStints) payload.protocolData = { ...payload.protocolData, goalieStints };
     if (manualScore !== undefined) payload.protocolData = { ...payload.protocolData, manualScore };
@@ -48,7 +48,7 @@ export function useProtocolAutosave(
       const response = await fetch("/api/admin/match-protocol", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...payload, expectedUpdatedAt: active.version }),
+        body: JSON.stringify({ ...payload, expectedUpdatedAt: active.version, editReason }),
       });
       const data = await response.json();
       if (session.current !== active) return false;

@@ -13,11 +13,25 @@ import { rebuildPlayerStatisticsQuery } from "@/lib/rebuild-player-statistics";
 import { getPlayerSuspensionStates } from "@/lib/player-suspensions";
 import { syncPlayoff, PlayoffConflict } from '@/lib/playoff-service';
 import { matchClockResolver, matchClockVersion } from "@/lib/domain/match-clock";
+import { currentSession } from "@/lib/auth";
+import { nextEditVersion } from "@/lib/edit-version";
+import { matchRevisionEntity, matchRevisionId, matchRevisionResponse, readMatchRevisionSnapshot } from "@/lib/match-protocol-revision";
 
 async function handleGET(request: NextRequest) {
   const slug = request.nextUrl.searchParams.get("slug");
   if (!slug)
     return NextResponse.json({ error: "Не указан матч" }, { status: 400 });
+  if (request.nextUrl.searchParams.get("history") === "1") {
+    const match = await prisma.match.findUnique({ where: { slug }, select: { id: true } });
+    if (!match) return NextResponse.json({ error: "Матч не найден" }, { status: 404 });
+    const revisions = await prisma.auditLog.findMany({
+      where: { entityType: matchRevisionEntity, entityId: match.id },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 30,
+      select: { id: true, userId: true, createdAt: true, before: true, after: true },
+    });
+    return NextResponse.json({ revisions });
+  }
   const rosterVisibility = {
     OR: [
       { status: { not: "INACTIVE" as const }, player: { deletedAt: null } },
@@ -107,6 +121,7 @@ async function handlePUT(request: NextRequest) {
       homeTeamEntryId: true,
       awayTeamEntryId: true,
       protocolData: true,
+      status: true,
       startsAt: true,
       updatedAt: true,
       isPlayoff: true,
@@ -115,7 +130,25 @@ async function handlePUT(request: NextRequest) {
   });
   if (!match)
     return NextResponse.json({ error: "Матч не найден" }, { status: 404 });
-  if(match.updatedAt.toISOString()!==body.expectedUpdatedAt)return NextResponse.json({error:'Протокол уже изменён другим редактором. Обновите страницу и проверьте изменения.'},{status:409});
+  const editReason = typeof body.editReason === "string" ? body.editReason.trim() : "";
+  if (body.editReason !== undefined && (typeof body.editReason !== "string" || editReason.length > 1000))
+    return NextResponse.json({ error: "Причина изменения должна содержать до 1000 символов." }, { status: 400 });
+  const actor = editReason ? await currentSession() : null;
+  if (editReason && !actor) return NextResponse.json({ error: "Требуется вход в систему" }, { status: 401 });
+  const revisionId = actor ? matchRevisionId(actor.userId, body) : null;
+  const readPreviousSave = async (tx: Prisma.TransactionClient) => {
+    if (!revisionId) return null;
+    const saved = await tx.auditLog.findUnique({ where: { id: revisionId }, select: { after: true } });
+    return matchRevisionResponse(saved?.after ?? null);
+  };
+  if (match.updatedAt.toISOString() !== body.expectedUpdatedAt) {
+    const previous = await readPreviousSave(prisma);
+    return previous
+      ? NextResponse.json(previous)
+      : NextResponse.json({ error: "Протокол уже изменён другим редактором. Обновите страницу и проверьте изменения." }, { status: 409 });
+  }
+  if (match.status === "FINAL" && !editReason)
+    return NextResponse.json({ error: "Укажите причину изменения завершённого матча." }, { status: 400 });
   const allowedStatuses = new Set([
     "SCHEDULED",
     "LIVE",
@@ -303,12 +336,16 @@ async function handlePUT(request: NextRequest) {
   const previousContributions = Array.isArray(previousProtocol.statContributions)
     ? (previousProtocol.statContributions as ProtocolContribution[])
     : [];
-  const updatedAt = await prisma.$transaction(async (tx) => {
+  const response = await prisma.$transaction(async (tx) => {
     // Serialize recalculation within the division, then atomically claim the
     // exact version the editor loaded. A stale submission changes nothing.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${match.divisionId}))`;
-    const claimed=await tx.match.updateMany({where:{id:match.id,updatedAt:new Date(body.expectedUpdatedAt)},data:{updatedAt:new Date()}});
+    const saved = await readPreviousSave(tx);
+    if (saved) return saved;
+    const updatedAt = nextEditVersion(match.updatedAt);
+    const claimed=await tx.match.updateMany({where:{id:match.id,updatedAt:match.updatedAt},data:{updatedAt}});
     if(claimed.count!==1){const conflict=new Error('Concurrent protocol edit');conflict.name='WriteConflict';throw conflict;}
+    const before = revisionId ? await readMatchRevisionSnapshot(tx, match.id, match.updatedAt) : null;
     const newPlayerIds = [...new Set(validRosterEntries.filter(row => !row.matchRosters.length).map(row => row.playerId))];
     if (newPlayerIds.length) {
       const activePlayers = await tx.$queryRaw<{ id: string }[]>`
@@ -454,6 +491,7 @@ async function handlePUT(request: NextRequest) {
       where: { id: body.matchId },
       select: { updatedAt: true },
       data: {
+        updatedAt,
         status: body.status || "SCHEDULED",
         resultType,
         homeScore: finalHomeScore,
@@ -476,19 +514,27 @@ async function handlePUT(request: NextRequest) {
       const series = await tx.playoffSeries.findUniqueOrThrow({where:{id:match.playoffSeriesId},include:{round:true}});
       await syncPlayoff(tx, series.round.playoffId);
     }
-    return savedMatch.updatedAt;
+    const response = {
+      ok: true,
+      updatedAt: savedMatch.updatedAt.toISOString(),
+      status: body.status || "SCHEDULED",
+      score: { home: finalHomeScore, away: finalAwayScore },
+      periodScores: finalPeriodScores,
+      recalculated: { playerStatistics: true, teamStatistics: true, standings: true },
+    };
+    if (actor && revisionId && before) {
+      const after = await readMatchRevisionSnapshot(tx, match.id, savedMatch.updatedAt);
+      await tx.auditLog.create({
+        data: {
+          id: revisionId, entityType: matchRevisionEntity, entityId: match.id,
+          action: "EDIT", userId: actor.userId, before,
+          after: { editor: actor.name, reason: editReason, snapshot: after, response },
+        },
+      });
+    }
+    return response;
   });
-  return NextResponse.json({
-    ok: true,
-    updatedAt: updatedAt.toISOString(),
-    score: { home: finalHomeScore, away: finalAwayScore },
-    periodScores: finalPeriodScores,
-    recalculated: {
-      playerStatistics: true,
-      teamStatistics: true,
-      standings: true,
-    },
-  });
+  return NextResponse.json(response);
 }
 
 export const GET = withAdmin(handleGET);

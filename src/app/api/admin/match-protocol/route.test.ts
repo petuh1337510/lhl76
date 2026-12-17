@@ -7,7 +7,8 @@ const database = vi.hoisted(() => {
   const tx = {
     $executeRaw: vi.fn(),
     $queryRaw: vi.fn(),
-    match: { updateMany: vi.fn(), update: vi.fn(), findMany: vi.fn() },
+    match: { updateMany: vi.fn(), update: vi.fn(), findMany: vi.fn(), findUniqueOrThrow: vi.fn() },
+    auditLog: { findUnique: vi.fn(), create: vi.fn() },
     assist: { deleteMany },
     goal: { deleteMany, create: vi.fn() },
     penalty: { deleteMany, createMany: vi.fn() },
@@ -18,13 +19,14 @@ const database = vi.hoisted(() => {
     teamStatistic: { upsert: vi.fn() },
     standing: { deleteMany, createMany: vi.fn() },
   };
-  return { tx, findMatch: vi.fn(), findRoster: vi.fn(), transaction: vi.fn() };
+  return { tx, findMatch: vi.fn(), findRoster: vi.fn(), findRevision: vi.fn(), transaction: vi.fn() };
 });
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/auth", () => ({ currentSession: () => ({ userId: "editor", name: "Секретарь" }) }));
 vi.mock("@/lib/admin-guard", () => ({ withAdmin: (handler: unknown) => handler }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { match: { findUnique: database.findMatch }, rosterEntry: { findMany: database.findRoster }, $transaction: database.transaction },
+  prisma: { match: { findUnique: database.findMatch }, auditLog: { findUnique: database.findRevision }, rosterEntry: { findMany: database.findRoster }, $transaction: database.transaction },
 }));
 vi.mock("@/lib/player-suspensions", () => ({ getPlayerSuspensionStates: () => new Map() }));
 
@@ -50,6 +52,38 @@ describe("match protocol", () => {
       const saved = database.tx.match.update.mock.lastCall?.[0].data;
       return [{ ...match, ...saved, penalties: [] }];
     });
+  });
+
+  it("asks for the reason before changing a finished protocol", async () => {
+    database.findMatch.mockResolvedValue({ ...match, status: "FINAL" });
+    const response = await save({ manualScore: { home: 3, away: 1 } });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "Укажите причину изменения завершённого матча." });
+    expect(database.transaction).not.toHaveBeenCalled();
+  });
+
+  it("records the score correction and returns the same result after a lost response", async () => {
+    database.findMatch.mockResolvedValue({ ...match, status: "FINAL" });
+    database.tx.match.findUniqueOrThrow
+      .mockResolvedValueOnce({ homeScore: 2, awayScore: 1, goals: [{ id: "original-goal" }] })
+      .mockResolvedValueOnce({ homeScore: 3, awayScore: 1, goals: [] });
+    const details = { editReason: "Уточнён бумажный протокол" };
+    const manualScore = { home: 3, away: 1 };
+    const saved = await (await save({ manualScore }, "FINAL", [], details)).json();
+    const recorded = database.tx.auditLog.create.mock.lastCall?.[0].data;
+
+    expect(recorded).toMatchObject({
+      entityId: match.id, userId: "editor",
+      before: { homeScore: 2, goals: [{ id: "original-goal" }] },
+      after: { editor: "Секретарь", reason: details.editReason, snapshot: { homeScore: 3 }, response: saved },
+    });
+
+    database.findMatch.mockResolvedValue({ ...match, status: "FINAL", updatedAt: new Date(version.getTime() + 1) });
+    database.findRevision.mockResolvedValue({ after: recorded.after });
+    expect(await (await save({ manualScore }, "FINAL", [], details)).json()).toEqual(saved);
+    expect(database.tx.auditLog.create).toHaveBeenCalledTimes(1);
+    expect(database.transaction).toHaveBeenCalledTimes(1);
   });
 
   it("persists a final score without goal events and updates the standings", async () => {
