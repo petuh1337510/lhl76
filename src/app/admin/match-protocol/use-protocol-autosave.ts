@@ -4,19 +4,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ManualMatchScore } from "@/lib/domain/match-protocol";
 import type { GoalieStint } from "./match-goalie-stints";
 
-type SaveOverride = { editReason?: string; status?: string; rosterEntryIds?: string[]; numberOverrides?: Record<string, string>; goalieStints?: GoalieStint[]; manualScore?: ManualMatchScore | null };
-type SavedProtocol = { updatedAt: string; status: string; score: { home: number; away: number }; periodScores?: { home: number; away: number }[] };
+type SaveOverride = { editReason?: string; confirmResultChange?: boolean; status?: string; rosterEntryIds?: string[]; numberOverrides?: Record<string, string>; goalieStints?: GoalieStint[]; manualScore?: ManualMatchScore | null };
+type SavedProtocol = { updatedAt: string; status: string; resultType: string; score: { home: number; away: number }; periodScores?: { home: number; away: number }[] };
 type SaveNotice = { response: SavedProtocol; latest: boolean; hasShootouts: boolean };
 
 export function useProtocolAutosave(
   match: { id: string; updatedAt: string } | null,
   draft: string | null,
-  getBlockedReason: (goalieStints?: GoalieStint[], editReason?: string) => string,
+  getBlockedReason: (goalieStints?: GoalieStint[], editReason?: string, confirmResultChange?: boolean) => string,
   onSaved: (notice: SaveNotice) => void,
 ) {
   const matchId = match?.id;
   const originalVersion = match?.updatedAt;
-  const session = useRef<{ matchId: string; version: string; saved: string; failed: string | null; conflict: boolean } | null>(null);
+  const session = useRef<{ matchId: string; loadedVersion: string; version: string; saved: string; failed: string | null; conflict: boolean } | null>(null);
   const inFlight = useRef(false);
   const blockedReason = getBlockedReason();
   const current = useRef({ matchId, draft, getBlockedReason, onSaved });
@@ -31,8 +31,8 @@ export function useProtocolAutosave(
     const active = session.current;
     const original = current.current.draft;
     if (!active || !original || current.current.matchId !== active.matchId || inFlight.current || active.conflict) return false;
-    const { goalieStints, manualScore, editReason, ...changes } = override ?? {};
-    if (current.current.getBlockedReason(goalieStints, editReason)) return false;
+    const { goalieStints, manualScore, editReason, confirmResultChange, ...changes } = override ?? {};
+    if (current.current.getBlockedReason(goalieStints, editReason, confirmResultChange)) return false;
     const payload = { ...JSON.parse(original), ...changes };
     if (goalieStints) payload.protocolData = { ...payload.protocolData, goalieStints };
     if (manualScore !== undefined) payload.protocolData = { ...payload.protocolData, manualScore };
@@ -48,7 +48,7 @@ export function useProtocolAutosave(
       const response = await fetch("/api/admin/match-protocol", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...payload, expectedUpdatedAt: active.version, editReason }),
+        body: JSON.stringify({ ...payload, expectedUpdatedAt: active.version, editReason, confirmResultChange }),
       });
       const data = await response.json();
       if (session.current !== active) return false;
@@ -80,8 +80,8 @@ export function useProtocolAutosave(
 
   useEffect(() => {
     if (!draft || !matchId || !originalVersion) return;
-    if (session.current?.matchId !== matchId) {
-      session.current = { matchId, version: originalVersion, saved: draft, failed: null, conflict: false };
+    if (session.current?.matchId !== matchId || session.current.loadedVersion !== originalVersion) {
+      session.current = { matchId, loadedVersion: originalVersion, version: originalVersion, saved: draft, failed: null, conflict: false };
       setLastSaved(draft);
       setSaveError("");
       setConflict(false);

@@ -19,14 +19,14 @@ const database = vi.hoisted(() => {
     teamStatistic: { upsert: vi.fn() },
     standing: { deleteMany, createMany: vi.fn() },
   };
-  return { tx, findMatch: vi.fn(), findRoster: vi.fn(), findRevision: vi.fn(), transaction: vi.fn() };
+  return { tx, findMatch: vi.fn(), findRoster: vi.fn(), findRevision: vi.fn(), findArchive: vi.fn(), transaction: vi.fn() };
 });
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth", () => ({ currentSession: () => ({ userId: "editor", name: "Секретарь" }) }));
 vi.mock("@/lib/admin-guard", () => ({ withAdmin: (handler: unknown) => handler }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { match: { findUnique: database.findMatch }, auditLog: { findUnique: database.findRevision }, rosterEntry: { findMany: database.findRoster }, $transaction: database.transaction },
+  prisma: { match: { findUnique: database.findMatch }, auditLog: { findUnique: database.findRevision, findFirst: database.findArchive }, rosterEntry: { findMany: database.findRoster }, $transaction: database.transaction },
 }));
 vi.mock("@/lib/player-suspensions", () => ({ getPlayerSuspensionStates: () => new Map() }));
 
@@ -84,6 +84,50 @@ describe("match protocol", () => {
     expect(await (await save({ manualScore }, "FINAL", [], details)).json()).toEqual(saved);
     expect(database.tx.auditLog.create).toHaveBeenCalledTimes(1);
     expect(database.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires explicit confirmation before setting a technical result", async () => {
+    database.findMatch.mockResolvedValue({ ...match, status: "FINAL", resultType: "NORMAL" });
+    const response = await save({ technicalWinnerTeamEntryId: "away" }, "FINAL", [], {
+      resultType: "TECHNICAL", editReason: "Решение лиги",
+    });
+
+    expect(response.status).toBe(400);
+    expect(database.transaction).not.toHaveBeenCalled();
+  });
+
+  it("keeps all stored events when the technical result is confirmed", async () => {
+    database.findMatch.mockResolvedValue({ ...match, status: "FINAL", resultType: "NORMAL" });
+    database.tx.match.findUniqueOrThrow.mockResolvedValue({ homeScore: 2, awayScore: 1 });
+    const response = await save({ technicalWinnerTeamEntryId: "away" }, "FINAL", [], {
+      resultType: "TECHNICAL", editReason: "Решение лиги", confirmResultChange: true,
+    });
+
+    expect(response.status).toBe(200);
+    expect(database.tx.goal.deleteMany).not.toHaveBeenCalledWith({ where: { matchId: match.id } });
+    expect(database.tx.matchRoster.deleteMany).not.toHaveBeenCalledWith({ where: { matchId: match.id } });
+    expect(database.tx.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ action: "TECHNICAL_RESULT" }),
+    }));
+  });
+
+  it("restores the archived score without replacing match events", async () => {
+    database.findMatch.mockResolvedValue({ ...match, status: "FINAL", resultType: "TECHNICAL" });
+    database.findArchive.mockResolvedValue({ before: {
+      status: "FINAL", homeScore: 4, awayScore: 2, periodScores: [{ home: 4, away: 2 }],
+      protocolData: { manualScore: { home: 4, away: 2 } }, resultNote: "Исходная запись",
+    } });
+    database.tx.match.findUniqueOrThrow.mockResolvedValue({ homeScore: 4, awayScore: 2 });
+    const response = await save({}, "FINAL", [], {
+      resultType: "NORMAL", editReason: "Техническое решение отменено", confirmResultChange: true,
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ resultType: "NORMAL", score: { home: 4, away: 2 } });
+    expect(database.tx.goal.deleteMany).not.toHaveBeenCalledWith({ where: { matchId: match.id } });
+    expect(database.tx.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ action: "RESTORE_RESULT" }),
+    }));
   });
 
   it("persists a final score without goal events and updates the standings", async () => {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Prisma } from "@prisma/client";
+import { MatchStatus, type Prisma } from "@prisma/client";
 
 export const matchRevisionEntity = "MATCH_PROTOCOL_REVISION";
 
@@ -22,6 +22,16 @@ export async function readMatchRevisionSnapshot(tx: Prisma.TransactionClient, id
     },
   });
   return JSON.parse(JSON.stringify({ ...match, updatedAt })) as Prisma.InputJsonObject;
+}
+
+export function readArchivedMatchResult(before: Prisma.JsonValue | null) {
+  if (!before || typeof before !== "object" || Array.isArray(before)) return null;
+  const { status, homeScore, awayScore, periodScores, resultNote, protocolData } = before;
+  if (!Object.values(MatchStatus).includes(status as MatchStatus) ||
+      typeof homeScore !== "number" || typeof awayScore !== "number") return null;
+  return { status: status as MatchStatus, homeScore, awayScore, periodScores,
+    resultNote: typeof resultNote === "string" ? resultNote : null,
+    protocolData: protocolData && typeof protocolData === "object" && !Array.isArray(protocolData) ? protocolData : null };
 }
 
 export function matchRevisionResponse(after: Prisma.JsonValue | null) {

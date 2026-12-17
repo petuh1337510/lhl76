@@ -84,6 +84,7 @@ export default function MatchProtocolPage() {
     [savedStatus, setSavedStatus] = useState("SCHEDULED"),
     [editReason, setEditReason] = useState(""),
     [resultType, setResultType] = useState("NORMAL"),
+    [savedResultType, setSavedResultType] = useState("NORMAL"),
     [technicalWinnerTeamEntryId, setTechnicalWinnerTeamEntryId] = useState(""),
     [homeScore, setHomeScore] = useState("0"),
     [awayScore, setAwayScore] = useState("0"),
@@ -154,6 +155,7 @@ export default function MatchProtocolPage() {
     setSavedStatus(v.status);
     setEditReason("");
     setResultType(v.resultType || "NORMAL");
+    setSavedResultType(v.resultType || "NORMAL");
     setTechnicalWinnerTeamEntryId(p.technicalWinnerTeamEntryId || "");
     setHomeScore(String(v.homeScore));
     setAwayScore(String(v.awayScore));
@@ -257,9 +259,12 @@ export default function MatchProtocolPage() {
     goals: technicalResult ? [] : goals.map(eventPayload),
     penalties: technicalResult ? [] : penalties.map(eventPayload),
   }) : null;
-  const getBlockedReason = (stints = goalieStints, reason?: string) => {
-    if (savedStatus === "FINAL" && !reason?.trim()) return "Укажите причину и сохраните правку завершённого матча.";
-    if (technicalResult) return technicalWinnerTeamEntryId ? "" : "Выберите победителя для технического результата.";
+  const requiresResultConfirmation = technicalResult || savedResultType === "TECHNICAL";
+  const getBlockedReason = (stints = goalieStints, reason?: string, confirmed?: boolean) => {
+    if (technicalResult && !technicalWinnerTeamEntryId) return "Выберите победителя для технического результата.";
+    if ((savedStatus === "FINAL" || requiresResultConfirmation) && !reason?.trim()) return "Укажите причину изменения протокола.";
+    if (requiresResultConfirmation && !confirmed) return "Подтвердите изменение результата отдельной кнопкой.";
+    if (requiresResultConfirmation) return "";
     if (stints.some(stint => !completeGoalieStint(stint))) return "Заполните вратаря и время каждого отрезка.";
     if (timeouts.some(timeout => !validMatchTime(timeout.time || ""))) return "Заполните время тайм-аута.";
     if (shootouts.some(shot => !shot.playerId)) return "Выберите исполнителя буллита.";
@@ -270,6 +275,11 @@ export default function MatchProtocolPage() {
   const { saveNow, saving, dirty, saveError, conflict } = useProtocolAutosave(match, draft, getBlockedReason, ({ response, latest, hasShootouts }) => {
     setHasSavedShootouts(hasShootouts);
     setSavedStatus(response.status);
+    setSavedResultType(response.resultType);
+    if (savedResultType === "TECHNICAL" && response.resultType === "NORMAL") {
+      void load();
+      return;
+    }
     if (!latest) return;
     setEditReason("");
     setHomeScore(String(response.score.home));
@@ -464,11 +474,20 @@ export default function MatchProtocolPage() {
     ? readManualMatchScore({ home: Number(scoreEditor.home), away: Number(scoreEditor.away) })
     : null;
   const manualTie = Boolean(match.isPlayoff && enteredScore && enteredScore.home === enteredScore.away);
-  const saveScore = (score: ManualMatchScore | null) => saveNow({ status: "FINAL", manualScore: score, editReason: editReason.trim() || undefined }, () => {
+  const confirmResultChange = () => window.confirm(
+    technicalResult
+      ? "Сохранить технический результат? Игровые события останутся в истории и будут исключены из зачёта."
+      : "Вернуть обычный результат? При наличии архивной версии игровой протокол снова пойдёт в зачёт.",
+  );
+  const saveScore = (score: ManualMatchScore | null) => {
+    if (requiresResultConfirmation && !confirmResultChange()) return false;
+    return saveNow({ status: "FINAL", manualScore: score, editReason: editReason.trim() || undefined,
+      confirmResultChange: requiresResultConfirmation || undefined }, () => {
     setStatus("FINAL");
     setManualScore(score);
     setScoreEditor(null);
   });
+  };
   const lockedPlayersFor = (teamEntryId: string) => new Set<string>(resultType === "TECHNICAL" ? [] : [
     ...goals.filter(goal => goal.teamEntryId === teamEntryId).flatMap(goal => [goal.scorerId, goal.assist1Id, goal.assist2Id]),
     ...penalties.filter(penalty => penalty.teamEntryId === teamEntryId).map(penalty => penalty.playerId),
@@ -561,7 +580,7 @@ export default function MatchProtocolPage() {
               {manualScore && <button type="button" disabled={saving || conflict || Boolean(getBlockedReason(undefined, editReason))}
                 onClick={() => void saveScore(null)}>Считать по голам</button>}
               <button type="button" disabled={saving} onClick={() => setScoreEditor(null)}>Отмена</button>
-              <button type="submit" disabled={!enteredScore || manualTie || saving || conflict || Boolean(getBlockedReason(undefined, editReason))}>Сохранить счёт</button>
+              <button type="submit" disabled={!enteredScore || manualTie || saving || conflict || Boolean(getBlockedReason(undefined, editReason, requiresResultConfirmation))}>Сохранить счёт</button>
             </footer>
           </form>
         </AdminModal>}
@@ -589,6 +608,11 @@ export default function MatchProtocolPage() {
               <select
                 value={resultType}
                 onChange={(e) => {
+                  if (dirty && savedResultType === "NORMAL" && resultType === "NORMAL") {
+                    setError("Сохраните игровые события перед сменой результата.");
+                    return;
+                  }
+                  setError("");
                   setResultType(e.target.value);
                   if (e.target.value === "TECHNICAL") {
                     setManualScore(null);
@@ -638,8 +662,8 @@ export default function MatchProtocolPage() {
             </label>
           </div>
           {resultType === "TECHNICAL" ? <p className="technicalResultNotice">
-            После выбора победителя технический результат сохранится автоматически.
-            Голы, штрафы и буллиты будут удалены из протокола.
+            Выберите победителя, укажите причину и подтвердите технический результат.
+            Записанные голы, штрафы и буллиты сохранятся, а в зачёт пойдёт технический результат.
           </p> : manualScore ? <p>Счёт внесён вручную. Чтобы показать счёт по периодам, внесите голы и выберите «Считать по голам» на табло.</p> : <div className="periodScoreInputs">
             {periods.map((p, i) => (
               <div key={i}>
@@ -1046,11 +1070,14 @@ export default function MatchProtocolPage() {
             timeouts={timeouts} shootouts={shootouts} note={note} staff={staff} referees={referees}
             details={printDetails} onDetailsChange={setPrintDetails} />}
         </MatchPanel>
-        {savedStatus === "FINAL" && <div className="adminForm">
-          <label>Причина изменения завершённого матча<textarea value={editReason} maxLength={1000}
+        {(savedStatus === "FINAL" || requiresResultConfirmation) && <div className="adminForm">
+          <label>Причина изменения протокола<textarea value={editReason} maxLength={1000}
             onChange={(event) => setEditReason(event.target.value)} /></label>
-          <button type="button" disabled={!dirty || saving || conflict || Boolean(getBlockedReason(undefined, editReason))}
-            onClick={() => void saveNow({ editReason: editReason.trim() })}>Сохранить правку протокола</button>
+          <button type="button" disabled={!dirty || saving || conflict || Boolean(getBlockedReason(undefined, editReason, requiresResultConfirmation))}
+            onClick={() => {
+              if (requiresResultConfirmation && !confirmResultChange()) return;
+              void saveNow({ editReason: editReason.trim(), confirmResultChange: requiresResultConfirmation || undefined });
+            }}>{requiresResultConfirmation ? "Подтвердить изменение результата" : "Сохранить правку протокола"}</button>
         </div>}
         <div className={`protocolSave ${styles.saveBar}`}>
           <span role={saveError ? "alert" : "status"}>

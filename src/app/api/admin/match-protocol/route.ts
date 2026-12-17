@@ -15,7 +15,7 @@ import { syncPlayoff, PlayoffConflict } from '@/lib/playoff-service';
 import { matchClockResolver, matchClockVersion } from "@/lib/domain/match-clock";
 import { currentSession } from "@/lib/auth";
 import { nextEditVersion } from "@/lib/edit-version";
-import { matchRevisionEntity, matchRevisionId, matchRevisionResponse, readMatchRevisionSnapshot } from "@/lib/match-protocol-revision";
+import { matchRevisionEntity, matchRevisionId, matchRevisionResponse, readArchivedMatchResult, readMatchRevisionSnapshot } from "@/lib/match-protocol-revision";
 
 async function handleGET(request: NextRequest) {
   const slug = request.nextUrl.searchParams.get("slug");
@@ -108,8 +108,12 @@ async function handleGET(request: NextRequest) {
   });
 }
 
+function readContributions(value: unknown): ProtocolContribution[] {
+  return Array.isArray(value) ? value : [];
+}
+
 async function handlePUT(request: NextRequest) {
-  const body = await request.json();
+  let body = await request.json();
   if(typeof body.expectedUpdatedAt!=='string'||!Number.isFinite(Date.parse(body.expectedUpdatedAt)))return NextResponse.json({error:'Обновите протокол перед сохранением: отсутствует версия данных.'},{status:409});
   if (!body.matchId)
     return NextResponse.json({ error: "Не указан матч" }, { status: 400 });
@@ -122,6 +126,7 @@ async function handlePUT(request: NextRequest) {
       awayTeamEntryId: true,
       protocolData: true,
       status: true,
+      resultType: true,
       startsAt: true,
       updatedAt: true,
       isPlayoff: true,
@@ -147,8 +152,28 @@ async function handlePUT(request: NextRequest) {
       ? NextResponse.json(previous)
       : NextResponse.json({ error: "Протокол уже изменён другим редактором. Обновите страницу и проверьте изменения." }, { status: 409 });
   }
-  if (match.status === "FINAL" && !editReason)
+  const wasTechnical = match.resultType === "TECHNICAL";
+  const resultType = body.resultType === "TECHNICAL" ? "TECHNICAL" : "NORMAL";
+  const isTechnical = resultType === "TECHNICAL";
+  if ((isTechnical || wasTechnical) && body.confirmResultChange !== true)
+    return NextResponse.json({ error: "Подтвердите изменение технического результата." }, { status: 400 });
+  if ((match.status === "FINAL" || isTechnical || wasTechnical) && !editReason)
     return NextResponse.json({ error: "Укажите причину изменения завершённого матча." }, { status: 400 });
+  const oldDecision = wasTechnical && !isTechnical ? await prisma.auditLog.findFirst({
+    where: { entityType: matchRevisionEntity, entityId: match.id, action: "TECHNICAL_RESULT" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { before: true },
+  }) : null;
+  const archived = readArchivedMatchResult(oldDecision?.before ?? null);
+  const keepEvents = isTechnical || archived !== null;
+  if (keepEvents) {
+    body = {
+      ...body,
+      status: archived?.status ?? body.status,
+      rosterEntryIds: [], goals: [], penalties: [], shootouts: [],
+      protocolData: isTechnical ? { technicalWinnerTeamEntryId: body.protocolData?.technicalWinnerTeamEntryId } : {},
+    };
+  }
   const allowedStatuses = new Set([
     "SCHEDULED",
     "LIVE",
@@ -159,15 +184,16 @@ async function handlePUT(request: NextRequest) {
   if (!allowedStatuses.has(body.status || "SCHEDULED"))
     return NextResponse.json({ error: "Некорректный статус матча" }, { status: 400 });
   const allowedTeams = new Set([match.homeTeamEntryId, match.awayTeamEntryId]);
-  const resultType = body.resultType === "TECHNICAL" ? "TECHNICAL" : "NORMAL";
   const previousProtocol =
     match.protocolData && typeof match.protocolData === "object"
       ? (match.protocolData as Record<string, unknown>)
       : {};
   const submittedManualScore = body.protocolData?.manualScore;
-  const manualScore = resultType === "NORMAL" && body.status === "FINAL"
-    ? readManualMatchScore(submittedManualScore === undefined ? previousProtocol.manualScore : submittedManualScore)
+  const manualScore = !keepEvents && body.status === "FINAL"
+    ? readManualMatchScore(submittedManualScore === undefined && !wasTechnical ? previousProtocol.manualScore : submittedManualScore)
     : null;
+  if (wasTechnical && !isTechnical && !archived && !manualScore)
+    return NextResponse.json({ error: "Архивной версии нет. Сверьте первичный протокол и укажите подтверждённый итоговый счёт." }, { status: 400 });
   if (submittedManualScore != null && !manualScore)
     return NextResponse.json({ error: "Для завершённого матча укажите целый счёт от 0 до 999." }, { status: 400 });
   if (manualScore && match.isPlayoff && manualScore.home === manualScore.away)
@@ -311,31 +337,31 @@ async function handlePUT(request: NextRequest) {
     status: body.status,
     manualScore,
   });
-  const newContributions =
-    resultType === "TECHNICAL" || ["SCHEDULED", "POSTPONED", "CANCELLED"].includes(body.status)
+  const newContributions = archived
+    ? readContributions(archived.protocolData?.statContributions)
+    : isTechnical || ["SCHEDULED", "POSTPONED", "CANCELLED"].includes(body.status)
       ? [] : derived.contributions;
   const persistedGoals = resultType === "TECHNICAL" ? [] : body.goals || [];
   const persistedPenalties = resultType === "TECHNICAL" ? [] : body.penalties || [];
   const persistedShootouts = resultType === "TECHNICAL" ? [] : body.shootouts || [];
-  let finalHomeScore = resultType === "TECHNICAL" ? 0 : derived.homeScore;
-  let finalAwayScore = resultType === "TECHNICAL" ? 0 : derived.awayScore;
+  let finalHomeScore = archived?.homeScore ?? (isTechnical ? 0 : derived.homeScore);
+  let finalAwayScore = archived?.awayScore ?? (isTechnical ? 0 : derived.awayScore);
   // The deciding shootout goal affects the match/series result, not player goal totals.
-  if(!manualScore && match.isPlayoff && resultType !== 'TECHNICAL' && body.status === 'FINAL' && finalHomeScore === finalAwayScore){
+  if(!archived && !manualScore && match.isPlayoff && resultType !== 'TECHNICAL' && body.status === 'FINAL' && finalHomeScore === finalAwayScore){
     const homeShots=persistedShootouts.filter((s:any)=>s.teamEntryId===match.homeTeamEntryId&&s.scored).length;
     const awayShots=persistedShootouts.filter((s:any)=>s.teamEntryId===match.awayTeamEntryId&&s.scored).length;
     if(homeShots>awayShots)finalHomeScore++;else if(awayShots>homeShots)finalAwayScore++;
   }
-  const finalPeriodScores =
-    resultType === "TECHNICAL"
+  const finalPeriodScores = archived
+    ? archived.periodScores ?? null
+    : isTechnical
       ? [
           { home: 0, away: 0 },
           { home: 0, away: 0 },
           { home: 0, away: 0 },
         ]
       : derived.periodScores;
-  const previousContributions = Array.isArray(previousProtocol.statContributions)
-    ? (previousProtocol.statContributions as ProtocolContribution[])
-    : [];
+  const previousContributions = wasTechnical ? [] : readContributions(previousProtocol.statContributions);
   const response = await prisma.$transaction(async (tx) => {
     // Serialize recalculation within the division, then atomically claim the
     // exact version the editor loaded. A stale submission changes nothing.
@@ -359,93 +385,95 @@ async function handlePUT(request: NextRequest) {
         throw conflict;
       }
     }
-    await tx.assist.deleteMany({ where: { matchId: body.matchId } });
-    await tx.goal.deleteMany({ where: { matchId: body.matchId } });
-    await tx.penalty.deleteMany({ where: { matchId: body.matchId } });
-    await tx.penaltyShot.deleteMany({ where: { matchId: body.matchId } });
-    await tx.matchRoster.deleteMany({ where: { matchId: body.matchId } });
-    if (requestedRosterIds.length)
-      await tx.matchRoster.createMany({
-        data: requestedRosterIds.map((rosterEntryId) => ({
-          matchId: body.matchId,
-          rosterEntryId,
-          numberOverride: body.numberOverrides?.[rosterEntryId] || null,
-        })),
-      });
-    for (const goal of persistedGoals) {
-      if (
-        goal.situation === "PENALTY_SHOT" &&
-        goal.penaltyShotOutcome === "miss"
-      ) {
-        await tx.penaltyShot.create({
+    if (!keepEvents) {
+      await tx.assist.deleteMany({ where: { matchId: body.matchId } });
+      await tx.goal.deleteMany({ where: { matchId: body.matchId } });
+      await tx.penalty.deleteMany({ where: { matchId: body.matchId } });
+      await tx.penaltyShot.deleteMany({ where: { matchId: body.matchId } });
+      await tx.matchRoster.deleteMany({ where: { matchId: body.matchId } });
+      if (requestedRosterIds.length)
+        await tx.matchRoster.createMany({
+          data: requestedRosterIds.map((rosterEntryId) => ({
+            matchId: body.matchId,
+            rosterEntryId,
+            numberOverride: body.numberOverrides?.[rosterEntryId] || null,
+          })),
+        });
+      for (const goal of persistedGoals) {
+        if (
+          goal.situation === "PENALTY_SHOT" &&
+          goal.penaltyShotOutcome === "miss"
+        ) {
+          await tx.penaltyShot.create({
+            data: {
+              matchId: body.matchId,
+              teamEntryId: goal.teamEntryId,
+              playerId: goal.scorerId,
+              phase: "IN_GAME",
+              attemptOrder: Number(goal.attemptOrder) || 1,
+              period: Number(goal.period) || null,
+              clockSeconds: goal.clockSeconds != null && Number.isFinite(Number(goal.clockSeconds))
+                ? Number(goal.clockSeconds)
+                : null,
+              scored: false,
+            },
+          });
+          continue;
+        }
+        const created = await tx.goal.create({
           data: {
             matchId: body.matchId,
             teamEntryId: goal.teamEntryId,
-            playerId: goal.scorerId,
-            phase: "IN_GAME",
-            attemptOrder: Number(goal.attemptOrder) || 1,
+            scorerId: goal.scorerId,
             period: Number(goal.period) || null,
             clockSeconds: goal.clockSeconds != null && Number.isFinite(Number(goal.clockSeconds))
               ? Number(goal.clockSeconds)
               : null,
-            scored: false,
+            situation: goal.situation || "5X5",
           },
         });
-        continue;
+        const assistants = [goal.assist1Id, goal.assist2Id].filter(Boolean);
+        if (assistants.length)
+          await tx.assist.createMany({
+            data: assistants.map((playerId: string, index: number) => ({
+              goalId: created.id,
+              matchId: body.matchId,
+              teamEntryId: goal.teamEntryId,
+              playerId,
+              order: index + 1,
+            })),
+          });
       }
-      const created = await tx.goal.create({
-        data: {
-          matchId: body.matchId,
-          teamEntryId: goal.teamEntryId,
-          scorerId: goal.scorerId,
-          period: Number(goal.period) || null,
-          clockSeconds: goal.clockSeconds != null && Number.isFinite(Number(goal.clockSeconds))
-            ? Number(goal.clockSeconds)
-            : null,
-          situation: goal.situation || "5X5",
-        },
-      });
-      const assistants = [goal.assist1Id, goal.assist2Id].filter(Boolean);
-      if (assistants.length)
-        await tx.assist.createMany({
-          data: assistants.map((playerId: string, index: number) => ({
-            goalId: created.id,
+      if (persistedShootouts.length)
+        await tx.penaltyShot.createMany({
+          data: persistedShootouts.map((shot: any, index: number) => ({
             matchId: body.matchId,
-            teamEntryId: goal.teamEntryId,
-            playerId,
-            order: index + 1,
+            teamEntryId: shot.teamEntryId,
+            playerId: shot.playerId,
+            goalieId: shot.goalieId || null,
+            phase: "SHOOTOUT",
+            attemptOrder: index + 1,
+            period: null,
+            clockSeconds: null,
+            scored: Boolean(shot.scored),
+          })),
+        });
+      if (persistedPenalties.length)
+        await tx.penalty.createMany({
+          data: persistedPenalties.map((penalty: any) => ({
+            matchId: body.matchId,
+            teamEntryId: penalty.teamEntryId,
+            playerId: penalty.playerId || null,
+            period: Number(penalty.period) || null,
+            clockSeconds: penalty.clockSeconds != null && Number.isFinite(Number(penalty.clockSeconds))
+              ? Number(penalty.clockSeconds)
+              : null,
+            minutes: parsePenaltyMinutes(penalty.minutes)!,
+            reasonCode: penalty.reasonCode || null,
+            reason: penalty.reason || null,
           })),
         });
     }
-    if (persistedShootouts.length)
-      await tx.penaltyShot.createMany({
-        data: persistedShootouts.map((shot: any, index: number) => ({
-          matchId: body.matchId,
-          teamEntryId: shot.teamEntryId,
-          playerId: shot.playerId,
-          goalieId: shot.goalieId || null,
-          phase: "SHOOTOUT",
-          attemptOrder: index + 1,
-          period: null,
-          clockSeconds: null,
-          scored: Boolean(shot.scored),
-        })),
-      });
-    if (persistedPenalties.length)
-      await tx.penalty.createMany({
-        data: persistedPenalties.map((penalty: any) => ({
-          matchId: body.matchId,
-          teamEntryId: penalty.teamEntryId,
-          playerId: penalty.playerId || null,
-          period: Number(penalty.period) || null,
-          clockSeconds: penalty.clockSeconds != null && Number.isFinite(Number(penalty.clockSeconds))
-            ? Number(penalty.clockSeconds)
-            : null,
-          minutes: parsePenaltyMinutes(penalty.minutes)!,
-          reasonCode: penalty.reasonCode || null,
-          reason: penalty.reason || null,
-        })),
-      });
     const previousMap = new Map(
       previousContributions.map((row) => [
         `${row.playerId}:${row.teamEntryId}`,
@@ -496,14 +524,13 @@ async function handlePUT(request: NextRequest) {
         resultType,
         homeScore: finalHomeScore,
         awayScore: finalAwayScore,
-        periodScores: finalPeriodScores,
-        protocolData: {
-          ...(body.protocolData || {}),
-          manualScore,
-          eventClockVersion: matchClockVersion,
-          statContributions: newContributions,
-        },
-        resultNote: body.resultNote || null,
+        periodScores: finalPeriodScores ?? Prisma.DbNull,
+        protocolData: archived
+          ? archived.protocolData ?? Prisma.DbNull
+          : isTechnical
+            ? { ...previousProtocol, technicalWinnerTeamEntryId }
+            : { ...(body.protocolData || {}), manualScore, eventClockVersion: matchClockVersion, statContributions: newContributions },
+        resultNote: archived ? archived.resultNote : body.resultNote || null,
       },
     });
     await tx.$executeRaw(rebuildPlayerStatisticsQuery(match.divisionId));
@@ -518,6 +545,7 @@ async function handlePUT(request: NextRequest) {
       ok: true,
       updatedAt: savedMatch.updatedAt.toISOString(),
       status: body.status || "SCHEDULED",
+      resultType,
       score: { home: finalHomeScore, away: finalAwayScore },
       periodScores: finalPeriodScores,
       recalculated: { playerStatistics: true, teamStatistics: true, standings: true },
@@ -527,7 +555,8 @@ async function handlePUT(request: NextRequest) {
       await tx.auditLog.create({
         data: {
           id: revisionId, entityType: matchRevisionEntity, entityId: match.id,
-          action: "EDIT", userId: actor.userId, before,
+          action: isTechnical && !wasTechnical ? "TECHNICAL_RESULT" : !isTechnical && wasTechnical ? "RESTORE_RESULT" : "EDIT",
+          userId: actor.userId, before,
           after: { editor: actor.name, reason: editReason, snapshot: after, response },
         },
       });
