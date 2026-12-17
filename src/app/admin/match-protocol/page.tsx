@@ -125,6 +125,7 @@ export default function MatchProtocolPage() {
     [rosterError, setRosterError] = useState(""),
     [hasSavedShootouts, setHasSavedShootouts] = useState(false),
     [message, setMessage] = useState(""),
+    [eligibilityWarning, setEligibilityWarning] = useState<string | null>(null),
     [error, setError] = useState("");
   async function load() {
     const slug = new URLSearchParams(location.search).get("match");
@@ -275,6 +276,7 @@ export default function MatchProtocolPage() {
   const { saveNow, saving, dirty, saveError, conflict } = useProtocolAutosave(match, draft, getBlockedReason, ({ response, latest, hasShootouts }) => {
     setHasSavedShootouts(hasShootouts);
     setSavedStatus(response.status);
+    setEligibilityWarning(response.eligibilityWarning ?? null);
     setSavedResultType(response.resultType);
     if (savedResultType === "TECHNICAL" && response.resultType === "NORMAL") {
       void load();
@@ -530,6 +532,7 @@ export default function MatchProtocolPage() {
         </nav>
         <MatchProtocolHistory key={match.id} slug={match.slug} />
         {message && <p className="adminNotice">{message}</p>}
+        {eligibilityWarning && <p className="adminNotice" role="status">{eligibilityWarning}</p>}
         {error && <p className="formError">{error}</p>}
         <header className={eventStyles.summary} aria-label="Табло матча">
           <div className={eventStyles.summaryLayout}>

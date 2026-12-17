@@ -5,7 +5,7 @@ import type { ManualMatchScore } from "@/lib/domain/match-protocol";
 import type { GoalieStint } from "./match-goalie-stints";
 
 type SaveOverride = { editReason?: string; confirmResultChange?: boolean; status?: string; rosterEntryIds?: string[]; numberOverrides?: Record<string, string>; goalieStints?: GoalieStint[]; manualScore?: ManualMatchScore | null };
-type SavedProtocol = { updatedAt: string; status: string; resultType: string; score: { home: number; away: number }; periodScores?: { home: number; away: number }[] };
+type SavedProtocol = { updatedAt: string; status: string; resultType: string; eligibilityWarning?: string | null; score: { home: number; away: number }; periodScores?: { home: number; away: number }[] };
 type SaveNotice = { response: SavedProtocol; latest: boolean; hasShootouts: boolean };
 
 export function useProtocolAutosave(

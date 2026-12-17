@@ -13,6 +13,7 @@ export type RosterPlayer = {
   playerId: string;
   number: string | null;
   leadership: string;
+  eligibility?: "eligible" | "outside" | "unknown";
   player: { firstName: string; lastName: string; patronymic: string | null; position: string | null; baseNumber: string | null; photoUrl: string | null };
 };
 type RosterTeam = { id: string; team: { name: string }; roster: RosterPlayer[] };
@@ -144,12 +145,14 @@ export function MatchRosterEditor({ entry, selected, numbers, activeSuspension, 
                 : matchJerseyNumber(row, draftNumbers) || "—"}</td>
               <td>
                 <label className={styles.editorPlayer}>
-                  <input type="checkbox" checked={checked} aria-label={`Участвует: ${playerName}`} disabled={saving || locked || (Boolean(suspension) && !checked)}
+                  <input type="checkbox" checked={checked} aria-label={`Участвует: ${playerName}`} disabled={saving || locked || (!checked && (Boolean(suspension) || row.eligibility === "outside"))}
                     onChange={() => setChosen(current => { const next = new Set(current); if (checked) next.delete(row.id); else next.add(row.id); return next; })} />
                   <PlayerIdentity row={row} />
                 </label>
                 {locked && <small className={styles.rowNote}>Игрок указан в событиях. Удалите связанные записи, чтобы снять отметку.</small>}
                 {suspension && <small className={styles.rowNote}>Дисквалификация{suspension.reason ? `: ${suspension.reason}` : ""}</small>}
+                {!checked && row.eligibility === "outside" && <small className={styles.rowNote}>Игрок не числился в заявке на дату матча.</small>}
+                {!checked && row.eligibility === "unknown" && <small className={styles.rowNote}>Даты заявки требуют сверки.</small>}
               </td>
               <td><PlayerPosition row={row} /></td>
               <td><PlayerLeadership row={row} /></td>

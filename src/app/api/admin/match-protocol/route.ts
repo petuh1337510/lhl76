@@ -11,6 +11,7 @@ import {
 import { rebuildDivisionStatistics } from "@/lib/rebuild-division-statistics";
 import { rebuildPlayerStatisticsQuery } from "@/lib/rebuild-player-statistics";
 import { getPlayerSuspensionStates } from "@/lib/player-suspensions";
+import { rosterEligibility } from "@/lib/domain/roster-eligibility";
 import { syncPlayoff, PlayoffConflict } from '@/lib/playoff-service';
 import { matchClockResolver, matchClockVersion } from "@/lib/domain/match-clock";
 import { currentSession } from "@/lib/auth";
@@ -34,8 +35,8 @@ async function handleGET(request: NextRequest) {
   }
   const rosterVisibility = {
     OR: [
-      { status: { not: "INACTIVE" as const }, player: { deletedAt: null } },
-      { player: { deletedAt: { not: null } }, matchRosters: { some: { match: { slug } } } },
+      { player: { deletedAt: null } },
+      { matchRosters: { some: { match: { slug } } } },
     ],
   };
   const match = await prisma.match.findUnique({
@@ -50,6 +51,7 @@ async function handleGET(request: NextRequest) {
             where: rosterVisibility,
             include: {
               player: true,
+              participationPeriods: { select: { startedAt: true, endedAt: true } },
               suspensions: { where: { status: "ACTIVE" }, orderBy: { createdAt: "desc" } },
             },
           },
@@ -62,6 +64,7 @@ async function handleGET(request: NextRequest) {
             where: rosterVisibility,
             include: {
               player: true,
+              participationPeriods: { select: { startedAt: true, endedAt: true } },
               suspensions: { where: { status: "ACTIVE" }, orderBy: { createdAt: "desc" } },
             },
           },
@@ -93,20 +96,27 @@ async function handleGET(request: NextRequest) {
     return NextResponse.json({ error: "Матч не найден" }, { status: 404 });
   const playerIds = [...new Set([...match.homeTeamEntry.roster, ...match.awayTeamEntry.roster].map((entry) => entry.playerId))];
   const suspensionsByPlayer = await getPlayerSuspensionStates(playerIds, match.startsAt || new Date(), match.id);
-  const withSuspensions = (roster: typeof match.homeTeamEntry.roster) => roster.map((entry) => ({
-    ...entry,
-    suspensions: (suspensionsByPlayer.get(entry.playerId) || []).map((suspension) => ({ ...suspension, endsAt: null })),
-  }));
+  const savedRosterIds = new Set(match.rosters.map((row) => row.rosterEntryId));
+  const matchRosterChoices = (roster: typeof match.homeTeamEntry.roster) => roster.flatMap(({ participationPeriods, ...entry }) => {
+    const eligibility = rosterEligibility(participationPeriods, match.startsAt);
+    if (!savedRosterIds.has(entry.id) && entry.status === "INACTIVE" && eligibility !== "eligible") return [];
+    return [{
+      ...entry, eligibility,
+      suspensions: (suspensionsByPlayer.get(entry.playerId) || []).map((suspension) => ({ ...suspension, endsAt: null })),
+    }];
+  });
   const { legacyEvents, ...data } = match;
   const matchSeconds = matchClockResolver(match.protocolData, legacyEvents);
   return NextResponse.json({
     ...data,
     goals: match.goals.map(goal => ({ ...goal, clockSeconds: matchSeconds(goal.clockSeconds, goal.teamEntryId, goal.scorerId, "Гол") })),
     penalties: match.penalties.map(penalty => ({ ...penalty, clockSeconds: matchSeconds(penalty.clockSeconds, penalty.teamEntryId, penalty.playerId, "Штраф") })),
-    homeTeamEntry: { ...match.homeTeamEntry, roster: withSuspensions(match.homeTeamEntry.roster) },
-    awayTeamEntry: { ...match.awayTeamEntry, roster: withSuspensions(match.awayTeamEntry.roster) },
+    homeTeamEntry: { ...match.homeTeamEntry, roster: matchRosterChoices(match.homeTeamEntry.roster) },
+    awayTeamEntry: { ...match.awayTeamEntry, roster: matchRosterChoices(match.awayTeamEntry.roster) },
   });
 }
+
+class RosterEligibilityError extends Error {}
 
 function readContributions(value: unknown): ProtocolContribution[] {
   return Array.isArray(value) ? value : [];
@@ -247,13 +257,7 @@ async function handlePUT(request: NextRequest) {
       { error: "В составе найден игрок посторонней команды" },
       { status: 400 },
     );
-  const blockingSuspensions = await getPlayerSuspensionStates(validRosterEntries.map((entry) => entry.playerId), match.startsAt || new Date(), match.id);
-  const suspendedEntry = validRosterEntries.find((entry) => blockingSuspensions.has(entry.playerId));
-  if (suspendedEntry)
-    return NextResponse.json(
-      { error: "Дисквалифицированный игрок не может быть включён в состав матча" },
-      { status: 400 },
-    );
+  const newRosterEntries = validRosterEntries.filter((entry) => !entry.matchRosters.length);
   const selectedPlayers = new Map<string, Set<string>>([
     [match.homeTeamEntryId, new Set<string>()],
     [match.awayTeamEntryId, new Set<string>()],
@@ -372,13 +376,37 @@ async function handlePUT(request: NextRequest) {
     const claimed=await tx.match.updateMany({where:{id:match.id,updatedAt:match.updatedAt},data:{updatedAt}});
     if(claimed.count!==1){const conflict=new Error('Concurrent protocol edit');conflict.name='WriteConflict';throw conflict;}
     const before = revisionId ? await readMatchRevisionSnapshot(tx, match.id, match.updatedAt) : null;
-    const newPlayerIds = [...new Set(validRosterEntries.filter(row => !row.matchRosters.length).map(row => row.playerId))];
+    let unknownEligibility = 0;
+    const newPlayerIds = [...new Set(newRosterEntries.map((row) => row.playerId))];
+    if (newRosterEntries.length) {
+      if (match.startsAt) {
+        const ids = newRosterEntries.map((entry) => entry.id);
+        const locked = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM "RosterEntry" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR SHARE
+        `;
+        if (locked.length !== ids.length) throw new RosterEligibilityError("Заявка игрока изменилась. Обновите протокол.");
+        const entries = await tx.rosterEntry.findMany({
+          where: { id: { in: ids } },
+          select: { player: { select: { firstName: true, lastName: true } }, participationPeriods: true },
+        });
+        for (const entry of entries) {
+          const eligibility = rosterEligibility(entry.participationPeriods, match.startsAt);
+          if (eligibility === "outside")
+            throw new RosterEligibilityError(`${entry.player.lastName} ${entry.player.firstName} не числился в этой заявке на дату матча.`);
+          if (eligibility === "unknown") unknownEligibility++;
+        }
+      } else {
+        unknownEligibility = newRosterEntries.length;
+      }
+    }
     if (newPlayerIds.length) {
       const activePlayers = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM "Player"
         WHERE id IN (${Prisma.join(newPlayerIds)}) AND "deletedAt" IS NULL
         ORDER BY id FOR SHARE
       `;
+      const suspensions = await getPlayerSuspensionStates(newPlayerIds, match.startsAt ?? new Date(), match.id, tx);
+      if (suspensions.size) throw new RosterEligibilityError("Дисквалифицированный игрок не может быть включён в состав матча.");
       if (activePlayers.length !== newPlayerIds.length) {
         const conflict = new Error("A player was deleted before saving the match roster");
         conflict.name = "WriteConflict";
@@ -548,6 +576,7 @@ async function handlePUT(request: NextRequest) {
       resultType,
       score: { home: finalHomeScore, away: finalAwayScore },
       periodScores: finalPeriodScores,
+      eligibilityWarning: unknownEligibility ? `У ${unknownEligibility} новых участников дату допуска подтвердить не удалось. Сверьте заявки.` : null,
       recalculated: { playerStatistics: true, teamStatistics: true, standings: true },
     };
     if (actor && revisionId && before) {
@@ -562,7 +591,11 @@ async function handlePUT(request: NextRequest) {
       });
     }
     return response;
+  }).catch((error: unknown) => {
+    if (error instanceof RosterEligibilityError) return error;
+    throw error;
   });
+  if (response instanceof RosterEligibilityError) return NextResponse.json({ error: response.message }, { status: 400 });
   return NextResponse.json(response);
 }
 
