@@ -9,7 +9,7 @@ import {
   type ProtocolContribution,
 } from "@/lib/domain/match-protocol";
 import { rebuildDivisionStatistics } from "@/lib/rebuild-division-statistics";
-import { rebuildPlayerStatisticsQuery } from "@/lib/rebuild-player-statistics";
+import { changedMatchPlayerStatistics, matchPlayerStatisticEntriesQuery, rebuildPlayerStatisticsQuery, type MatchStatisticEntry } from "@/lib/rebuild-player-statistics";
 import { getPlayerSuspensionStates } from "@/lib/player-suspensions";
 import { rosterEligibility } from "@/lib/domain/roster-eligibility";
 import { syncPlayoff, PlayoffConflict } from '@/lib/playoff-service';
@@ -25,13 +25,18 @@ async function handleGET(request: NextRequest) {
   if (request.nextUrl.searchParams.get("history") === "1") {
     const match = await prisma.match.findUnique({ where: { slug }, select: { id: true } });
     if (!match) return NextResponse.json({ error: "Матч не найден" }, { status: 404 });
+    const cursor = request.nextUrl.searchParams.get("cursor");
+    const scope = { entityType: matchRevisionEntity, entityId: match.id };
+    if (cursor && !await prisma.auditLog.findFirst({ where: { ...scope, id: cursor }, select: { id: true } }))
+      return NextResponse.json({ error: "Версия протокола не найдена" }, { status: 404 });
     const revisions = await prisma.auditLog.findMany({
-      where: { entityType: matchRevisionEntity, entityId: match.id },
+      where: scope,
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: 30,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      take: 31,
       select: { id: true, userId: true, createdAt: true, before: true, after: true },
     });
-    return NextResponse.json({ revisions });
+    return NextResponse.json({ revisions: revisions.slice(0, 30), nextCursor: revisions.length > 30 ? revisions[29].id : null });
   }
   const rosterVisibility = {
     OR: [
@@ -95,11 +100,12 @@ async function handleGET(request: NextRequest) {
   if (!match)
     return NextResponse.json({ error: "Матч не найден" }, { status: 404 });
   const playerIds = [...new Set([...match.homeTeamEntry.roster, ...match.awayTeamEntry.roster].map((entry) => entry.playerId))];
-  const suspensionsByPlayer = await getPlayerSuspensionStates(playerIds, match.startsAt || new Date(), match.id);
+  const suspensionsByPlayer = await getPlayerSuspensionStates(playerIds, match.startsAt || new Date(), match.id, prisma, Boolean(match.startsAt));
   const savedRosterIds = new Set(match.rosters.map((row) => row.rosterEntryId));
-  const matchRosterChoices = (roster: typeof match.homeTeamEntry.roster) => roster.flatMap(({ participationPeriods, ...entry }) => {
-    const eligibility = rosterEligibility(participationPeriods, match.startsAt);
-    if (!savedRosterIds.has(entry.id) && entry.status === "INACTIVE" && eligibility !== "eligible") return [];
+  const matchRosterChoices = (team: typeof match.homeTeamEntry) => team.roster.flatMap(({ participationPeriods, ...entry }) => {
+    const eligibility = team.divisionId === match.divisionId
+      ? rosterEligibility(participationPeriods, match.startsAt, entry.joinedAt) : "outside";
+    if (!savedRosterIds.has(entry.id) && entry.status === "INACTIVE" && eligibility === "outside") return [];
     return [{
       ...entry, eligibility,
       suspensions: (suspensionsByPlayer.get(entry.playerId) || []).map((suspension) => ({ ...suspension, endsAt: null })),
@@ -111,8 +117,8 @@ async function handleGET(request: NextRequest) {
     ...data,
     goals: match.goals.map(goal => ({ ...goal, clockSeconds: matchSeconds(goal.clockSeconds, goal.teamEntryId, goal.scorerId, "Гол") })),
     penalties: match.penalties.map(penalty => ({ ...penalty, clockSeconds: matchSeconds(penalty.clockSeconds, penalty.teamEntryId, penalty.playerId, "Штраф") })),
-    homeTeamEntry: { ...match.homeTeamEntry, roster: matchRosterChoices(match.homeTeamEntry.roster) },
-    awayTeamEntry: { ...match.awayTeamEntry, roster: matchRosterChoices(match.awayTeamEntry.roster) },
+    homeTeamEntry: { ...match.homeTeamEntry, roster: matchRosterChoices(match.homeTeamEntry) },
+    awayTeamEntry: { ...match.awayTeamEntry, roster: matchRosterChoices(match.awayTeamEntry) },
   });
 }
 
@@ -148,11 +154,10 @@ async function handlePUT(request: NextRequest) {
   const editReason = typeof body.editReason === "string" ? body.editReason.trim() : "";
   if (body.editReason !== undefined && (typeof body.editReason !== "string" || editReason.length > 1000))
     return NextResponse.json({ error: "Причина изменения должна содержать до 1000 символов." }, { status: 400 });
-  const actor = editReason ? await currentSession() : null;
-  if (editReason && !actor) return NextResponse.json({ error: "Требуется вход в систему" }, { status: 401 });
-  const revisionId = actor ? matchRevisionId(actor.userId, body) : null;
+  const actor = await currentSession();
+  if (!actor) return NextResponse.json({ error: "Требуется вход в систему" }, { status: 401 });
+  const revisionId = matchRevisionId(actor.userId, body);
   const readPreviousSave = async (tx: Prisma.TransactionClient) => {
-    if (!revisionId) return null;
     const saved = await tx.auditLog.findUnique({ where: { id: revisionId }, select: { after: true } });
     return matchRevisionResponse(saved?.after ?? null);
   };
@@ -375,10 +380,16 @@ async function handlePUT(request: NextRequest) {
     const updatedAt = nextEditVersion(match.updatedAt);
     const claimed=await tx.match.updateMany({where:{id:match.id,updatedAt:match.updatedAt},data:{updatedAt}});
     if(claimed.count!==1){const conflict=new Error('Concurrent protocol edit');conflict.name='WriteConflict';throw conflict;}
-    const before = revisionId ? await readMatchRevisionSnapshot(tx, match.id, match.updatedAt) : null;
+    const before = editReason ? await readMatchRevisionSnapshot(tx, match.id, match.updatedAt) : null;
     let unknownEligibility = 0;
     const newPlayerIds = [...new Set(newRosterEntries.map((row) => row.playerId))];
     if (newRosterEntries.length) {
+      const expectedTeams = [...new Set(newRosterEntries.map((entry) => entry.teamEntryId))];
+      const scopedTeams = await tx.teamEntry.findMany({
+        where: { id: { in: expectedTeams }, divisionId: match.divisionId }, select: { id: true },
+      });
+      if (expectedTeams.some((id) => !scopedTeams.some((team) => team.id === id)))
+        throw new RosterEligibilityError("Новый игрок должен быть заявлен за команду в дивизионе матча.");
       if (match.startsAt) {
         const ids = newRosterEntries.map((entry) => entry.id);
         const locked = await tx.$queryRaw<{ id: string }[]>`
@@ -387,10 +398,10 @@ async function handlePUT(request: NextRequest) {
         if (locked.length !== ids.length) throw new RosterEligibilityError("Заявка игрока изменилась. Обновите протокол.");
         const entries = await tx.rosterEntry.findMany({
           where: { id: { in: ids } },
-          select: { player: { select: { firstName: true, lastName: true } }, participationPeriods: true },
+          select: { joinedAt: true, player: { select: { firstName: true, lastName: true } }, participationPeriods: true },
         });
         for (const entry of entries) {
-          const eligibility = rosterEligibility(entry.participationPeriods, match.startsAt);
+          const eligibility = rosterEligibility(entry.participationPeriods, match.startsAt, entry.joinedAt);
           if (eligibility === "outside")
             throw new RosterEligibilityError(`${entry.player.lastName} ${entry.player.firstName} не числился в этой заявке на дату матча.`);
           if (eligibility === "unknown") unknownEligibility++;
@@ -405,7 +416,7 @@ async function handlePUT(request: NextRequest) {
         WHERE id IN (${Prisma.join(newPlayerIds)}) AND "deletedAt" IS NULL
         ORDER BY id FOR SHARE
       `;
-      const suspensions = await getPlayerSuspensionStates(newPlayerIds, match.startsAt ?? new Date(), match.id, tx);
+      const suspensions = await getPlayerSuspensionStates(newPlayerIds, match.startsAt ?? new Date(), match.id, tx, Boolean(match.startsAt));
       if (suspensions.size) throw new RosterEligibilityError("Дисквалифицированный игрок не может быть включён в состав матча.");
       if (activePlayers.length !== newPlayerIds.length) {
         const conflict = new Error("A player was deleted before saving the match roster");
@@ -413,6 +424,9 @@ async function handlePUT(request: NextRequest) {
         throw conflict;
       }
     }
+    const matchStatisticEntries = matchPlayerStatisticEntriesQuery(match.divisionId, match.id);
+    const previousEntries = !wasTechnical && (match.status === "LIVE" || match.status === "FINAL")
+      ? await tx.$queryRaw<MatchStatisticEntry[]>(matchStatisticEntries) : [];
     if (!keepEvents) {
       await tx.assist.deleteMany({ where: { matchId: body.matchId } });
       await tx.goal.deleteMany({ where: { matchId: body.matchId } });
@@ -561,8 +575,15 @@ async function handlePUT(request: NextRequest) {
         resultNote: archived ? archived.resultNote : body.resultNote || null,
       },
     });
-    await tx.$executeRaw(rebuildPlayerStatisticsQuery(match.divisionId));
-    await rebuildDivisionStatistics(tx, match.divisionId);
+    const currentEntries = !isTechnical && (body.status === "LIVE" || body.status === "FINAL")
+      ? await tx.$queryRaw<MatchStatisticEntry[]>(matchStatisticEntries) : [];
+    const affectedEntries = changedMatchPlayerStatistics(previousEntries, currentEntries);
+    if (affectedEntries.length) {
+      const updated = await tx.$queryRaw<MatchStatisticEntry[]>(rebuildPlayerStatisticsQuery(match.divisionId, affectedEntries));
+      if (updated.some((row) => [row.games, row.goals, row.assists, row.penaltyMinutes].some((value) => value < 0)))
+        throw new PlayoffConflict("Итоги игрока расходятся с исходным протоколом. Сверьте статистику перед исправлением матча.");
+    }
+    await rebuildDivisionStatistics(tx, match.divisionId, [match.homeTeamEntryId, match.awayTeamEntryId]);
     if (match.isPlayoff && body.status === 'FINAL' && resultType !== 'TECHNICAL' && finalHomeScore === finalAwayScore)
       throw new PlayoffConflict('В завершённом матче плей-офф не может быть ничьей. Укажите решающий результат.');
     if (match.playoffSeriesId) {
@@ -576,10 +597,10 @@ async function handlePUT(request: NextRequest) {
       resultType,
       score: { home: finalHomeScore, away: finalAwayScore },
       periodScores: finalPeriodScores,
-      eligibilityWarning: unknownEligibility ? `У ${unknownEligibility} новых участников дату допуска подтвердить не удалось. Сверьте заявки.` : null,
+      eligibilityWarning: unknownEligibility ? `Даты заявок требуют сверки. Новых участников с неопределённой датой: ${unknownEligibility}.` : null,
       recalculated: { playerStatistics: true, teamStatistics: true, standings: true },
     };
-    if (actor && revisionId && before) {
+    if (before) {
       const after = await readMatchRevisionSnapshot(tx, match.id, savedMatch.updatedAt);
       await tx.auditLog.create({
         data: {
@@ -589,6 +610,11 @@ async function handlePUT(request: NextRequest) {
           after: { editor: actor.name, reason: editReason, snapshot: after, response },
         },
       });
+    } else {
+      await tx.auditLog.create({ data: {
+        id: revisionId, entityType: "MATCH_PROTOCOL_SAVE", entityId: match.id,
+        userId: actor.userId, action: "PUT", after: { response },
+      } });
     }
     return response;
   }).catch((error: unknown) => {
@@ -600,4 +626,4 @@ async function handlePUT(request: NextRequest) {
 }
 
 export const GET = withAdmin(handleGET);
-export const PUT = withAdmin(handlePUT);
+export const PUT = withAdmin(handlePUT, { audit: false });

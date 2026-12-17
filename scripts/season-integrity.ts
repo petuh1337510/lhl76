@@ -5,6 +5,7 @@ import { competitionPublicPath, getDivisionPage, publicSlug } from "../src/lib/d
 import { prisma } from "../src/lib/prisma";
 import { compareSeasonSnapshots, type SeasonRecord, type SeasonSnapshot } from "../src/lib/season-integrity-snapshot";
 import { isEligibleForGoalieRanking } from "../src/lib/statistics-categories";
+import { getGoalieProtocolStatistics } from "../src/lib/goalie-protocol-statistics";
 import { previewPlayerStatisticsQuery } from "../src/lib/rebuild-player-statistics";
 import { inspectSeasonResults, type SkaterDifference } from "../src/lib/season-integrity-diagnostics";
 
@@ -108,18 +109,21 @@ async function main() {
         tx.teamEntry.findMany({ select }),
         tx.matchStage.findMany({ select }),
         tx.legacyImportMap.findMany({ where: { entityType: "match" }, select: { entityId: true, source: true, legacyId: true } }),
-        tx.division.findMany({ select: { id: true }, orderBy: { id: "asc" } }),
+        tx.division.findMany({ select: { id: true, slug: true, competition: { select: { slug: true, season: { select: { slug: true } } } } }, orderBy: { id: "asc" } }),
       ]);
     });
     const skaters = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY`;
       const differences: SkaterDifference[] = [];
-      for (const { id } of divisions) {
-        differences.push(...await tx.$queryRaw<SkaterDifference[]>(previewPlayerStatisticsQuery(id)));
+      for (const { id, slug, competition } of divisions) {
+        const scope = [competition.season.slug, competition.slug, slug];
+        const rows = await tx.$queryRaw<Omit<SkaterDifference, "scope">[]>(previewPlayerStatisticsQuery(id));
+        differences.push(...rows.map((row) => ({ ...row, scope })));
       }
       return differences;
     }, { timeout: 60_000 });
-    const findings = inspectSeasonResults(snapshot.records, { teams, stages, references }, skaters);
+    const goalieProtocols = await getGoalieProtocolStatistics({});
+    const findings = inspectSeasonResults(snapshot.records, { teams, stages, references }, skaters, goalieProtocols);
     const counts: Record<string, number> = {};
     for (const finding of findings) counts[finding.kind] = (counts[finding.kind] ?? 0) + 1;
     await writeFile(paths[0], JSON.stringify({ metadata: snapshot.metadata, counts, findings }, null, 2), { flag: "wx" });

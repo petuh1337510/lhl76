@@ -1,6 +1,6 @@
 import type { Prisma, RosterEntry, RosterStatus } from "@prisma/client";
 
-type Membership = Pick<RosterEntry, "id" | "status">;
+type Membership = Pick<RosterEntry, "id" | "status" | "leftAt">;
 
 export async function recordRosterParticipation(
   tx: Prisma.TransactionClient,
@@ -22,8 +22,8 @@ export async function recordRosterParticipation(
     const hasHistory = await tx.rosterParticipationPeriod.findFirst({
       where: { rosterEntryId }, select: { id: true },
     });
-    if (!hasHistory) {
-      await tx.rosterParticipationPeriod.create({ data: { rosterEntryId, endedAt: effectiveAt } });
+    if (!hasHistory && previous.leftAt) {
+      await tx.rosterParticipationPeriod.create({ data: { rosterEntryId, endedAt: previous.leftAt } });
     }
     await tx.rosterParticipationPeriod.create({ data: { rosterEntryId, startedAt: effectiveAt } });
     return;

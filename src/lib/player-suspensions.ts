@@ -2,9 +2,12 @@ import { prisma } from "@/lib/prisma";
 import type {Prisma} from '@prisma/client';
 import { isMatchSuspensionBlocking, suspensionRemaining } from "@/lib/domain/suspensions";
 
-export async function getPlayerSuspensionStates(playerIds: string[], moment: Date, excludeMatchId?: string,db:Prisma.TransactionClient=prisma) {
+export async function getPlayerSuspensionStates(playerIds: string[], moment: Date, excludeMatchId?: string,db:Prisma.TransactionClient=prisma, includeCompleted = false) {
   const suspensions = await db.playerSuspension.findMany({
-    where: { status: "ACTIVE", rosterEntry: { playerId: { in: playerIds } }, startsAt: { lte: moment } },
+    where: {
+      OR: [{ status: "ACTIVE" }, ...(includeCompleted ? [{ status: "COMPLETED" as const, endsAt: { gt: moment } }] : [])],
+      rosterEntry: { playerId: { in: playerIds } }, startsAt: { lte: moment },
+    },
     include: { rosterEntry: { select: { playerId: true, teamEntryId: true, teamEntry: { select: { team: { select: { name: true } }, division: { select: { name: true } } } } } } },
   });
   const results = new Map<string, Array<{ id: string; updatedAt:Date; status: "ACTIVE"; reason: string; note: string | null; sourceTeam: string; sourceDivision: string; matchesCount: number | null; remaining: number | null; startsAt: Date }>>();
@@ -25,7 +28,7 @@ export async function getPlayerSuspensionStates(playerIds: string[], moment: Dat
     const source = suspension.rosterEntry;
     const completed = suspension.matchesCount ? matches.filter(match => match.startsAt && match.startsAt > suspension.startsAt
       && (match.homeTeamEntryId === source.teamEntryId || match.awayTeamEntryId === source.teamEntryId)).length : 0;
-    if (!isMatchSuspensionBlocking(suspension, moment, completed)) continue;
+    if (!isMatchSuspensionBlocking({ ...suspension, status: "ACTIVE" }, moment, completed)) continue;
     const value = { id: suspension.id, updatedAt:suspension.updatedAt, status: "ACTIVE" as const, reason: suspension.reason, note: suspension.note, sourceTeam: source.teamEntry.team.name, sourceDivision: source.teamEntry.division.name, matchesCount: suspension.matchesCount, remaining: suspension.matchesCount ? suspensionRemaining(suspension.matchesCount, completed) : null, startsAt: suspension.startsAt };
     results.set(source.playerId, [...(results.get(source.playerId) || []), value]);
   }

@@ -5,6 +5,7 @@ import {editVersion,nextEditVersion,WriteConflict} from '@/lib/edit-version';
 import { getPlayerSuspensionStates } from "@/lib/player-suspensions";
 import { rosterBulkSchema } from "@/lib/admin-input";
 import { recordRosterParticipation } from "@/lib/roster-participation";
+import { parseSuspensionStartDate as parseMoscowDate } from "@/lib/domain/suspensions";
 
 async function handleGET(request: NextRequest) {
   const teamEntryId = request.nextUrl.searchParams.get("teamEntryId");
@@ -41,7 +42,7 @@ async function handleGET(request: NextRequest) {
   return NextResponse.json({
     entry: { id: teamEntry.id, team: teamEntry.team, season: teamEntry.division.competition.season.name, competition: teamEntry.division.competition.name, division: teamEntry.division.name },
     categories,
-    roster: teamEntry.roster.map((item) => ({ id: item.id, updatedAt:item.updatedAt, playerId: item.playerId, number: item.number ?? item.player.baseNumber ?? "", numberOverride: item.number ?? "", leadership: item.leadership, status: item.status === "SUSPENDED" ? "ACTIVE" : item.status, suspensions: activeSuspensions.get(item.playerId) || [], participationPeriods: item.participationPeriods, player: item.player, classification: item.player.ratingCategory ?? null })).sort((a, b) => a.player.lastName.localeCompare(b.player.lastName, "ru") || a.player.firstName.localeCompare(b.player.firstName, "ru")),
+    roster: teamEntry.roster.map((item) => ({ id: item.id, updatedAt:item.updatedAt, playerId: item.playerId, number: item.number ?? item.player.baseNumber ?? "", numberOverride: item.number ?? "", leadership: item.leadership, status: item.status === "SUSPENDED" ? "ACTIVE" : item.status, joinedAt: item.joinedAt, suspensions: activeSuspensions.get(item.playerId) || [], participationPeriods: item.participationPeriods, player: item.player, classification: item.player.ratingCategory ?? null })).sort((a, b) => a.player.lastName.localeCompare(b.player.lastName, "ru") || a.player.firstName.localeCompare(b.player.firstName, "ru")),
   });
 }
 
@@ -82,6 +83,29 @@ async function handlePATCH(request: NextRequest) {
   if (!body.id) return NextResponse.json({ error: "Не указан участник заявки" }, { status: 400 });
   if (!(await validRating(body.categoryId))) return NextResponse.json({ error: "Неизвестный рейтинг" }, { status: 400 });
   const version=editVersion(body.expectedUpdatedAt);
+  if (body.confirmedParticipation !== undefined) {
+    const dates = body.confirmedParticipation;
+    const startedAt = parseMoscowDate(dates?.start);
+    const endedAt = dates?.end ? parseMoscowDate(dates.end) : null;
+    const now = new Date();
+    if (!startedAt || startedAt > now || (dates?.end && !endedAt) || (endedAt && (endedAt <= startedAt || endedAt > now)))
+      return NextResponse.json({ error: "Укажите подтверждённые даты в правильном порядке." }, { status: 400 });
+
+    const entry = await prisma.$transaction(async (tx) => {
+      const current = await tx.rosterEntry.findUnique({ where: { id: body.id }, include: { participationPeriods: { select: { id: true }, take: 1 } } });
+      if (!current) throw new WriteConflict();
+      if (current.participationPeriods.length) return null;
+      if ((current.status === "INACTIVE") !== Boolean(endedAt)) return null;
+      const updated = await tx.rosterEntry.update({
+        where: { id: current.id, updatedAt: version }, data: { updatedAt: nextEditVersion(version), joinedAt: startedAt, leftAt: endedAt },
+      });
+      await tx.rosterParticipationPeriod.create({ data: { rosterEntryId: current.id, startedAt, endedAt } });
+      return updated;
+    });
+    return entry
+      ? NextResponse.json(entry)
+      : NextResponse.json({ error: "Период уже подтверждён или даты не соответствуют статусу заявки." }, { status: 400 });
+  }
   const entry=await prisma.$transaction(async tx=>{
   const current = await tx.rosterEntry.findUnique({ where: { id: body.id }, include: { player: { select: { baseNumber: true,ratingCategoryId:true } } } });
   if (!current) throw new WriteConflict();

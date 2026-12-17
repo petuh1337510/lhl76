@@ -4,6 +4,7 @@ import { calculateDivisionStatistics } from "@/lib/domain/division-statistics";
 export async function rebuildDivisionStatistics(
   tx: Prisma.TransactionClient,
   divisionId: string,
+  affectedTeamEntries?: readonly string[],
 ) {
   const [teamEntries, matches] = await Promise.all([
     tx.teamEntry.findMany({
@@ -59,6 +60,7 @@ export async function rebuildDivisionStatistics(
   );
 
   for (const row of rows) {
+    if (affectedTeamEntries && !affectedTeamEntries.includes(row.teamEntryId)) continue;
     await tx.teamStatistic.upsert({
       where: { teamEntryId: row.teamEntryId },
       create: {

@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import type { SeasonRecord } from "./season-integrity-snapshot";
+import { goalieStatisticKey, type GoalieProtocolStatistic } from "./domain/match-goalies";
 
 type DivisionLink = { id: string; divisionId: string };
 type ArchiveReference = { entityId: string; source: string; legacyId: string };
@@ -19,6 +20,7 @@ export type SkaterDifference = {
   teamEntryId: string;
   playerId: string;
   matchIds: string[];
+  scope: string[];
   before: Prisma.JsonObject;
   comparison: Prisma.JsonObject;
 };
@@ -33,7 +35,12 @@ function readWinner(protocol: Prisma.JsonValue | undefined) {
     : null;
 }
 
-export function inspectSeasonResults(records: SeasonRecord[], context: Context, skaters: SkaterDifference[]) {
+export function inspectSeasonResults(
+  records: SeasonRecord[],
+  context: Context,
+  skaters: SkaterDifference[],
+  goalieProtocols: ReadonlyMap<string, GoalieProtocolStatistic> = new Map(),
+) {
   const findings: Finding[] = [];
   const matches = records.filter(({ kind }) => kind === "match");
   const byMatch = new Map(matches.map((match) => [match.key, match]));
@@ -47,6 +54,7 @@ export function inspectSeasonResults(records: SeasonRecord[], context: Context, 
     primarySource: null,
   });
   const matchesByTeam = new Map<string, SeasonRecord[]>();
+  const matchesByGoalie = new Map<string, SeasonRecord[]>();
   for (const match of matches) {
     const { resultType, status, protocolData, divisionId, homeTeamEntryId, awayTeamEntryId, stageId } = match.value;
     const home = String(homeTeamEntryId);
@@ -55,6 +63,18 @@ export function inspectSeasonResults(records: SeasonRecord[], context: Context, 
       const current = matchesByTeam.get(team) ?? [];
       current.push(match);
       matchesByTeam.set(team, current);
+    }
+    if (status === "FINAL" && resultType !== "TECHNICAL" && protocolData &&
+        typeof protocolData === "object" && !Array.isArray(protocolData) && Array.isArray(protocolData.goalieStints)) {
+      const goalieKeys = new Set(protocolData.goalieStints.flatMap((stint) =>
+        stint && typeof stint === "object" && !Array.isArray(stint) && typeof stint.teamEntryId === "string" && typeof stint.playerId === "string"
+          ? [goalieStatisticKey(stint.teamEntryId, stint.playerId)] : [],
+      ));
+      for (const key of goalieKeys) {
+        const previous = matchesByGoalie.get(key) ?? [];
+        previous.push(match);
+        matchesByGoalie.set(key, previous);
+      }
     }
     const winner = readWinner(protocolData);
     if (resultType === "TECHNICAL" && (status !== "FINAL" || (winner !== home && winner !== away))) {
@@ -79,34 +99,34 @@ export function inspectSeasonResults(records: SeasonRecord[], context: Context, 
       matches: (matchesByTeam.get(row.key) ?? []).filter(({ value }) => value.status === "FINAL").map(evidence) });
   }
 
-  for (const { teamEntryId, playerId, before, comparison, matchIds } of skaters) {
+  for (const { teamEntryId, playerId, before, comparison, matchIds, scope } of skaters) {
     const candidates = matchIds.map((id) => byMatch.get(id)).filter((row): row is SeasonRecord => Boolean(row));
     const teamMatches = matchesByTeam.get(teamEntryId) ?? [];
-    const scope = (candidates[0] ?? teamMatches[0])?.scope.slice(0, 3) ?? [];
     findings.push({ kind: "player-statistic", subject: playerId, scope: [...scope, teamEntryId],
       before, comparison, matches: (candidates.length ? candidates : teamMatches.filter(({ value }) => value.status === "FINAL")).map(evidence) });
   }
 
-  const publishedPlayers = new Map(records.filter(({ kind }) => kind === "public-player-statistic").map((row) => [row.key, row]));
-  for (const stored of records.filter(({ kind }) => kind === "player-statistic")) {
-    const team = String(stored.value.teamEntryId);
-    const published = publishedPlayers.get(`${team}-${stored.key}`);
-    if (!published?.value.isGoalkeeper) continue;
-    const before = {
-      goalieGames: stored.value.goalieGames ?? null,
-      goalieMinutes: Math.floor(Number(stored.value.goalieSeconds) / 60),
-      goalieGoalsAgainst: stored.value.goalieGoalsAgainst ?? null,
-      shotsAgainst: stored.value.shotsAgainst ?? null,
-    };
+  const storedPlayers = new Map(records.filter(({ kind }) => kind === "player-statistic")
+    .map((row) => [goalieStatisticKey(String(row.value.teamEntryId), row.key), row]));
+  for (const [key, totals] of goalieProtocols) {
+    const row = storedPlayers.get(key);
+    const before = row ? {
+      goalieGames: row.value.goalieGames ?? null,
+      goalieSeconds: row.value.goalieSeconds ?? null,
+      goalieGoalsAgainst: row.value.goalieGoalsAgainst ?? null,
+      shotsAgainst: row.value.shotsAgainst ?? null,
+    } : null;
     const comparison = {
-      goalieGames: published.value.goalieGames ?? null,
-      goalieMinutes: published.value.goalieMinutes ?? null,
-      goalieGoalsAgainst: published.value.goalieGoalsAgainst ?? null,
-      shotsAgainst: published.value.shotsAgainst ?? null,
+      goalieGames: totals.games,
+      goalieSeconds: totals.seconds,
+      goalieGoalsAgainst: totals.goalsAgainst,
+      shotsAgainst: totals.shotsAgainst,
     };
     if (JSON.stringify(before) === JSON.stringify(comparison)) continue;
-    const teamMatches = (matchesByTeam.get(team) ?? []).filter(({ value }) => value.status === "FINAL" && value.resultType !== "TECHNICAL");
-    findings.push({ kind: "goalie-statistic", subject: stored.key, scope: stored.scope, before, comparison, matches: teamMatches.map(evidence) });
+    const candidateMatches = matchesByGoalie.get(key) ?? [];
+    const [team, player] = key.split(":");
+    const scope = row?.scope ?? [...(candidateMatches[0]?.scope.slice(0, 3) ?? []), team];
+    findings.push({ kind: "goalie-statistic", subject: player, scope, before, comparison, matches: candidateMatches.map(evidence) });
   }
   return findings;
 }

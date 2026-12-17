@@ -24,7 +24,28 @@ function RosterRow({ item, categories, draft, onChange, onSaved, saving, teamEnt
   const activeSuspension = item.suspensions?.find((value: any) => value.status === "ACTIVE");
   const today = new Date().toISOString().slice(0, 10);
   const [busy, setBusy] = useState(false), [suspensionOpen, setSuspensionOpen] = useState(false);
+  const [verifiedStart, setVerifiedStart] = useState("");
+  const [verifiedEnd, setVerifiedEnd] = useState("");
   const [reason, setReason] = useState(""), [startsAt, setStartsAt] = useState(today), [matchesCount, setMatchesCount] = useState(""), [note, setNote] = useState(""), [error, setError] = useState("");
+  async function confirmPeriod() {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/admin/roster", {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: item.id, expectedUpdatedAt: item.updatedAt,
+          confirmedParticipation: { start: verifiedStart, end: verifiedEnd || undefined } }),
+      });
+      if (!response.ok) {
+        setError((await response.json()).error || "Не удалось подтвердить даты заявки.");
+        return;
+      }
+      setVerifiedStart("");
+      setVerifiedEnd("");
+      onSaved();
+    } catch { setError("Не удалось подтвердить даты заявки."); }
+    finally { setBusy(false); }
+  }
   async function createSuspension() {
     setBusy(true); setError("");
     try {
@@ -56,7 +77,16 @@ function RosterRow({ item, categories, draft, onChange, onSaved, saving, teamEnt
           {period.startedAt ? participationDate.format(new Date(period.startedAt)) : "Дата начала неизвестна"}
           {" — "}{period.endedAt ? participationDate.format(new Date(period.endedAt)) : "по настоящее время"}
         </li>)}
-      </ul> : <p>Даты участия не подтверждены.</p>}
+      </ul> : <>
+        <p>Даты участия не подтверждены. Сверьте их с исходной заявкой.</p>
+        <label>Подтверждённое начало<input type="date" value={verifiedStart} onChange={(event) => setVerifiedStart(event.target.value)} /></label>
+        {item.status === "INACTIVE" && <label>Первый день вне заявки<input type="date" value={verifiedEnd} onChange={(event) => setVerifiedEnd(event.target.value)} /></label>}
+        <button type="button" disabled={saving || busy || isChanged(item, draft) || !verifiedStart || (item.status === "INACTIVE" && !verifiedEnd)}
+          onClick={() => void confirmPeriod()}>Подтвердить даты заявки</button>
+      </>}
+      {item.participationPeriods?.length > 0 && (item.participationPeriods as ParticipationPeriod[]).every((period) =>
+        period.startedAt !== null && period.startedAt > item.joinedAt) &&
+        <p>Даты до первого записанного периода не подтверждены.</p>}
     </details>
     {error && <p className="rosterRowError" role="alert">{error}</p>}
     {activeSuspension && <div className="suspensionSummary"><b>{activeSuspension.reason}</b><span>{activeSuspension.sourceDivision} · {activeSuspension.sourceTeam} · осталось {activeSuspension.remaining ?? "—"} из {activeSuspension.matchesCount ?? "—"} матчей</span>{activeSuspension.note && <small>{activeSuspension.note}</small>}</div>}

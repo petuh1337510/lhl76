@@ -20,6 +20,12 @@ describe("допуск по сроку заявки команды", () => {
     expect(rosterEligibility(intervals, when(10))).toBe("outside");
   });
 
+  it("не выводит дату старой отзаявки из даты следующего вступления", () => {
+    const rejoined = [{ startedAt: when(12), endedAt: null }];
+    expect(rosterEligibility(rejoined, when(9), when(1))).toBe("unknown");
+    expect(rosterEligibility(rejoined, when(12), when(1))).toBe("eligible");
+  });
+
   it("сохраняет неопределённость при неполных архивных датах", () => {
     expect(rosterEligibility([], when(2))).toBe("unknown");
     expect(rosterEligibility(intervals, null)).toBe("unknown");

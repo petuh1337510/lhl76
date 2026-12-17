@@ -30,15 +30,19 @@ export function MatchProtocolHistory({ slug }: { slug: string }) {
   const [history, setHistory] = useState<Revision[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [cursor, setCursor] = useState<string | null>(null);
 
-  async function load() {
+  async function load(nextCursor?: string) {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(`/api/admin/match-protocol?slug=${encodeURIComponent(slug)}&history=1`, { cache: "no-store" });
+      const query = new URLSearchParams({ slug, history: "1" });
+      if (nextCursor) query.set("cursor", nextCursor);
+      const response = await fetch(`/api/admin/match-protocol?${query}`, { cache: "no-store" });
       if (!response.ok) throw new Error();
-      const data = await response.json() as { revisions: Revision[] };
-      setHistory(data.revisions);
+      const data = await response.json() as { revisions: Revision[]; nextCursor: string | null };
+      setHistory((previous) => nextCursor ? [...(previous ?? []), ...data.revisions] : data.revisions);
+      setCursor(data.nextCursor);
     } catch {
       setError("Не удалось загрузить историю протокола.");
     } finally {
@@ -63,6 +67,7 @@ export function MatchProtocolHistory({ slug }: { slug: string }) {
         </pre>
       </details>
     </article>)}
+    {cursor && <button type="button" disabled={loading} onClick={() => void load(cursor)}>Показать предыдущие правки</button>}
     <button type="button" disabled={loading} onClick={() => void load()}>Обновить историю</button>
   </details>;
 }

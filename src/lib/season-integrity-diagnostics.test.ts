@@ -27,6 +27,18 @@ describe("сверка результатов с протоколами", () => 
     ]));
   });
 
+  it("выявляет отсутствующую строку вратаря с подтверждением по игровому протоколу", () => {
+    const valid = { ...records[0], value: { ...records[0].value, resultType: "NORMAL", protocolData: {
+      goalieStints: [{ teamEntryId: "home", playerId: "goalie" }],
+    } } };
+    expect(inspectSeasonResults([valid], context, [], new Map([
+      ["home:goalie", { games: 1, seconds: 3600, goalsAgainst: 1, shotsAgainst: 15, shutouts: 0 }],
+    ]))).toContainEqual(expect.objectContaining({
+      kind: "goalie-statistic", subject: "goalie", before: null, comparison: expect.objectContaining({ goalieGames: 1 }),
+      matches: [expect.objectContaining({ id: "match-1" })],
+    }));
+  });
+
   it("показывает опубликованные и сохранённые значения таблицы", () => {
     expect(inspectSeasonResults(records, context, [])).toContainEqual(expect.objectContaining({
       kind: "standing", subject: "home", before: { points: 2, rank: 1 }, comparison: { points: 0, rank: 2 },

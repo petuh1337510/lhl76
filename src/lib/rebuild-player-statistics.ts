@@ -42,20 +42,52 @@ function playerStatisticsSource(divisionId: string) {
   `;
 }
 
-export function rebuildPlayerStatisticsQuery(divisionId: string) {
+export type MatchStatisticEntry = {
+  teamEntryId: string; playerId: string; games: number; goals: number; assists: number; penaltyMinutes: number;
+};
+
+export function changedMatchPlayerStatistics(before: MatchStatisticEntry[], after: MatchStatisticEntry[]) {
+  const key = ({ teamEntryId, playerId }: MatchStatisticEntry) => `${teamEntryId}:${playerId}`;
+  const previous = new Map(before.map((row) => [key(row), row]));
+  const next = new Map(after.map((row) => [key(row), row]));
+  return [...new Set([...previous.keys(), ...next.keys()])].flatMap((id) => {
+    const old = previous.get(id);
+    const current = next.get(id);
+    const { teamEntryId, playerId } = (old ?? current)!;
+    const games = (current?.games ?? 0) - (old?.games ?? 0);
+    const goals = (current?.goals ?? 0) - (old?.goals ?? 0);
+    const assists = (current?.assists ?? 0) - (old?.assists ?? 0);
+    const penaltyMinutes = (current?.penaltyMinutes ?? 0) - (old?.penaltyMinutes ?? 0);
+    return games || goals || assists || penaltyMinutes ? [{ teamEntryId, playerId, games, goals, assists, penaltyMinutes }] : [];
+  });
+}
+
+export function matchPlayerStatisticEntriesQuery(divisionId: string, matchId: string) {
+  return Prisma.sql`${playerStatisticsSource(divisionId)}
+    SELECT "teamEntryId", "playerId", sum(games)::int AS games, sum(goals)::int AS goals,
+      sum(assists)::int AS assists, sum(penalties)::int AS "penaltyMinutes"
+    FROM events WHERE "matchId" = ${matchId}
+    GROUP BY "teamEntryId", "playerId"
+  `;
+}
+
+export function rebuildPlayerStatisticsQuery(divisionId: string, affected: MatchStatisticEntry[]) {
   return Prisma.sql`${playerStatisticsSource(divisionId)}
     INSERT INTO "PlayerStatistic"
       (id, "teamEntryId", "playerId", games, goals, assists, "penaltyMinutes", "updatedAt")
-    SELECT gen_random_uuid()::text, "teamEntryId", "playerId",
-      coalesce(c.games, 0), coalesce(c.goals, 0), coalesce(c.assists, 0),
-      coalesce(c."penaltyMinutes", 0), now()
-    FROM calculated c FULL JOIN stored s USING ("teamEntryId", "playerId")
-    WHERE (coalesce(c.games, 0), coalesce(c.goals, 0), coalesce(c.assists, 0), coalesce(c."penaltyMinutes", 0))
-      IS DISTINCT FROM
-      (coalesce(s.games, 0), coalesce(s.goals, 0), coalesce(s.assists, 0), coalesce(s."penaltyMinutes", 0))
+    SELECT gen_random_uuid()::text, affected."teamEntryId", affected."playerId",
+      coalesce(s.games + affected.games, c.games, 0), coalesce(s.goals + affected.goals, c.goals, 0),
+      coalesce(s.assists + affected.assists, c.assists, 0),
+      coalesce(s."penaltyMinutes" + affected."penaltyMinutes", c."penaltyMinutes", 0), now()
+    FROM jsonb_to_recordset(${JSON.stringify(affected)}::jsonb) AS affected(
+      "teamEntryId" text, "playerId" text, games int, goals int, assists int, "penaltyMinutes" int
+    )
+    LEFT JOIN calculated c USING ("teamEntryId", "playerId")
+    LEFT JOIN stored s USING ("teamEntryId", "playerId")
     ON CONFLICT ("playerId", "teamEntryId") DO UPDATE
       SET games = excluded.games, goals = excluded.goals, assists = excluded.assists,
         "penaltyMinutes" = excluded."penaltyMinutes", "updatedAt" = excluded."updatedAt"
+    RETURNING "teamEntryId", "playerId", games, goals, assists, "penaltyMinutes"
   `;
 }
 

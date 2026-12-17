@@ -43,6 +43,9 @@ function save(protocolData: Record<string, unknown>, status = "FINAL", rosterEnt
 describe("match protocol", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    database.tx.$queryRaw.mockReset().mockResolvedValue([]);
+    database.tx.auditLog.findUnique.mockReset().mockResolvedValue(null);
+    database.findRevision.mockReset().mockResolvedValue(null);
     database.findMatch.mockResolvedValue(match);
     database.transaction.mockImplementation((callback) => callback(database.tx));
     database.tx.match.updateMany.mockResolvedValue({ count: 1 });
@@ -181,6 +184,8 @@ describe("match protocol", () => {
     ]);
     database.tx.goal.create.mockResolvedValue({ id: "goal" });
     database.tx.playerStatistic.findUnique.mockResolvedValue({ id: "statistics" });
+    const contribution = { teamEntryId: "home", playerId: "scorer", games: 1, goals: 1, assists: 0, penaltyMinutes: 0 };
+    database.tx.$queryRaw.mockResolvedValueOnce([contribution]).mockResolvedValueOnce([contribution]);
 
     const response = await save({}, "FINAL", ["roster"], {
       goals: [{ teamEntryId: "home", scorerId: "scorer" }],
@@ -188,11 +193,13 @@ describe("match protocol", () => {
 
     expect(response.status).toBe(200);
     expect(database.tx.playerStatistic.update).not.toHaveBeenCalled();
-    const rebuild = database.tx.$executeRaw.mock.calls.findIndex(([query]) =>
+    const rebuild = database.tx.$queryRaw.mock.calls.findIndex(([query]) =>
       query.text?.includes('INSERT INTO "PlayerStatistic"'));
     expect(rebuild).toBeGreaterThanOrEqual(0);
-    expect(database.tx.$executeRaw.mock.calls[rebuild][0].values).toEqual([match.divisionId]);
-    expect(database.tx.$executeRaw.mock.invocationCallOrder[rebuild]).toBeGreaterThan(
+    expect(database.tx.$queryRaw.mock.calls[rebuild][0].values).toEqual([
+      match.divisionId, JSON.stringify([contribution]),
+    ]);
+    expect(database.tx.$queryRaw.mock.invocationCallOrder[rebuild]).toBeGreaterThan(
       database.tx.match.update.mock.invocationCallOrder[0],
     );
   });

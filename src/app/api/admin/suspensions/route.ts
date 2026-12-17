@@ -87,7 +87,12 @@ async function handlePATCH(request: NextRequest) {
   const suspension = await prisma.$transaction(async (tx) => {
     const updated = await tx.playerSuspension.update({
       where: { id: current.id,updatedAt:version },
-      data: { status: body.status,updatedAt:nextEditVersion(version) },
+      data: {
+        status: body.status,
+        updatedAt: nextEditVersion(version),
+        ...(current.status === "ACTIVE" && body.status === "COMPLETED" && (!current.endsAt || current.endsAt > new Date())
+          ? { endsAt: new Date() } : {}),
+      },
     });
     return updated;
   });
