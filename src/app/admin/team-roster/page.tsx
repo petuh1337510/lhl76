@@ -6,6 +6,11 @@ import styles from "./team-roster.module.css";
 
 import { useCallback, useEffect, useState } from "react";
 
+type ParticipationPeriod = { id: string; startedAt: string | null; endedAt: string | null };
+const participationDate = new Intl.DateTimeFormat("ru-RU", {
+  dateStyle: "short", timeStyle: "short", timeZone: "Europe/Moscow",
+});
+
 type RosterDraft = { number: string; leadership: "NONE" | "CAPTAIN" | "ASSISTANT"; status: "ACTIVE" | "INACTIVE"; categoryId: string };
 function draftFrom(item: any): RosterDraft {
   return { number: item.numberOverride || "", leadership: item.leadership, status: item.status, categoryId: item.classification?.id || "" };
@@ -44,6 +49,15 @@ function RosterRow({ item, categories, draft, onChange, onSaved, saving, teamEnt
     <label>Роль<select value={draft.leadership} onChange={(event) => onChange({ leadership: event.target.value as RosterDraft["leadership"] })} disabled={saving || Boolean(activeSuspension)}><option value="NONE">Нет</option><option value="CAPTAIN">Капитан</option><option value="ASSISTANT">Ассистент</option></select></label>
     <label>Статус<select value={activeSuspension ? "SUSPENDED" : draft.status} disabled={saving || Boolean(activeSuspension)} onChange={(event) => onChange({ status: event.target.value as RosterDraft["status"] })}>{activeSuspension && <option value="SUSPENDED">Дисквалифицирован</option>}<option value="ACTIVE">В составе</option><option value="INACTIVE">Снят с заявки</option></select></label>
     <div className="rosterAdminActions"><a href={`/admin/player?slug=${encodeURIComponent(item.player.slug)}&fromTeamEntry=${encodeURIComponent(teamEntryId)}`}>Карточка</a>{activeSuspension ? <><button className="suspensionDone" disabled={busy || saving} onClick={() => finishSuspension("COMPLETED")}>Завершить</button><button className="quiet" disabled={busy || saving} onClick={() => finishSuspension("CANCELLED")}>Отменить</button></> : <button className="suspensionButton" disabled={busy || saving || draft.status === "INACTIVE" || isChanged(item, draft)} onClick={() => setSuspensionOpen(!suspensionOpen)}>Дисквалификация</button>}</div>
+    <details className={styles.participation}>
+      <summary>Периоды участия</summary>
+      {item.participationPeriods?.length ? <ul>
+        {(item.participationPeriods as ParticipationPeriod[]).map((period) => <li key={period.id}>
+          {period.startedAt ? participationDate.format(new Date(period.startedAt)) : "Дата начала неизвестна"}
+          {" — "}{period.endedAt ? participationDate.format(new Date(period.endedAt)) : "по настоящее время"}
+        </li>)}
+      </ul> : <p>Даты участия не подтверждены.</p>}
+    </details>
     {error && <p className="rosterRowError" role="alert">{error}</p>}
     {activeSuspension && <div className="suspensionSummary"><b>{activeSuspension.reason}</b><span>{activeSuspension.sourceDivision} · {activeSuspension.sourceTeam} · осталось {activeSuspension.remaining ?? "—"} из {activeSuspension.matchesCount ?? "—"} матчей</span>{activeSuspension.note && <small>{activeSuspension.note}</small>}</div>}
     {suspensionOpen && <AdminModal title="Новая дисквалификация" onClose={() => setSuspensionOpen(false)}><div className="suspensionEditor"><h4>Новая дисквалификация</h4><p>Действует во всех командах игрока. Отсчёт — по завершённым матчам этой команды в дивизионе.</p><label>Причина<input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Решение СДК, матч-штраф…" /></label><label>Начало<input type="date" value={startsAt} onChange={(event) => setStartsAt(event.target.value)} /></label><label>Количество матчей<input type="number" min="1" required value={matchesCount} onChange={(event) => setMatchesCount(event.target.value)} /></label><label className="suspensionNote">Комментарий<textarea value={note} onChange={(event) => setNote(event.target.value)} /></label><footer><button onClick={() => setSuspensionOpen(false)}>Отмена</button><button disabled={busy || !reason.trim() || !Number.isInteger(Number(matchesCount)) || Number(matchesCount) < 1} onClick={createSuspension}>Назначить</button></footer></div></AdminModal>}

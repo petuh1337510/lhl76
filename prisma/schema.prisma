@@ -207,11 +207,22 @@ model RosterEntry {
   leftAt       DateTime?
   matchRosters MatchRoster[]
   suspensions  PlayerSuspension[]
+  participationPeriods RosterParticipationPeriod[]
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
 
   @@unique([teamEntryId, playerId])
   @@index([playerId])
+}
+
+model RosterParticipationPeriod {
+  id            String      @id @default(uuid())
+  rosterEntryId String
+  rosterEntry   RosterEntry @relation(fields: [rosterEntryId], references: [id], onDelete: Cascade)
+  startedAt     DateTime?
+  endedAt       DateTime?
+
+  @@index([rosterEntryId, startedAt])
 }
 
 model PlayerSuspension {

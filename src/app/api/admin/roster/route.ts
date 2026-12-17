@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import {editVersion,nextEditVersion,WriteConflict} from '@/lib/edit-version';
 import { getPlayerSuspensionStates } from "@/lib/player-suspensions";
 import { rosterBulkSchema } from "@/lib/admin-input";
+import { recordRosterParticipation } from "@/lib/roster-participation";
 
 async function handleGET(request: NextRequest) {
   const teamEntryId = request.nextUrl.searchParams.get("teamEntryId");
@@ -33,14 +34,14 @@ async function handleGET(request: NextRequest) {
     })));
   }
   if (!teamEntryId) return NextResponse.json({ error: "Не указана заявка команды" }, { status: 400 });
-  const teamEntry = await prisma.teamEntry.findUnique({ where: { id: teamEntryId }, include: { team: true, division: { include: { competition: { include: { season: true } } } }, roster: { where: { player: { deletedAt: null } }, include: { suspensions: { orderBy: { createdAt: "desc" } }, player: { include: { ratingCategory: true } } } } } });
+  const teamEntry = await prisma.teamEntry.findUnique({ where: { id: teamEntryId }, include: { team: true, division: { include: { competition: { include: { season: true } } } }, roster: { where: { player: { deletedAt: null } }, include: { participationPeriods: { orderBy: [{ startedAt: { sort: "desc", nulls: "last" } }, { id: "asc" }], select: { id: true, startedAt: true, endedAt: true } }, suspensions: { orderBy: { createdAt: "desc" } }, player: { include: { ratingCategory: true } } } } } });
   if (!teamEntry) return NextResponse.json({ error: "Заявка не найдена" }, { status: 404 });
   const categories = await prisma.classificationCategory.findMany({ where: { active: true }, orderBy: { sortOrder: "asc" } });
   const activeSuspensions = await getPlayerSuspensionStates(teamEntry.roster.map((item) => item.playerId), new Date());
   return NextResponse.json({
     entry: { id: teamEntry.id, team: teamEntry.team, season: teamEntry.division.competition.season.name, competition: teamEntry.division.competition.name, division: teamEntry.division.name },
     categories,
-    roster: teamEntry.roster.map((item) => ({ id: item.id, updatedAt:item.updatedAt, playerId: item.playerId, number: item.number ?? item.player.baseNumber ?? "", numberOverride: item.number ?? "", leadership: item.leadership, status: item.status === "SUSPENDED" ? "ACTIVE" : item.status, suspensions: activeSuspensions.get(item.playerId) || [], player: item.player, classification: item.player.ratingCategory ?? null })).sort((a, b) => a.player.lastName.localeCompare(b.player.lastName, "ru") || a.player.firstName.localeCompare(b.player.firstName, "ru")),
+    roster: teamEntry.roster.map((item) => ({ id: item.id, updatedAt:item.updatedAt, playerId: item.playerId, number: item.number ?? item.player.baseNumber ?? "", numberOverride: item.number ?? "", leadership: item.leadership, status: item.status === "SUSPENDED" ? "ACTIVE" : item.status, suspensions: activeSuspensions.get(item.playerId) || [], participationPeriods: item.participationPeriods, player: item.player, classification: item.player.ratingCategory ?? null })).sort((a, b) => a.player.lastName.localeCompare(b.player.lastName, "ru") || a.player.firstName.localeCompare(b.player.firstName, "ru")),
   });
 }
 
@@ -65,6 +66,7 @@ async function handlePOST(request: NextRequest) {
     data: { teamEntryId: body.teamEntryId, playerId: body.playerId, number: numberOverride, leadership: body.leadership || "NONE", status: body.status || "ACTIVE" },
     include: { player: true },
    });
+   await recordRosterParticipation(tx, null, created.id, created.status, created.joinedAt);
    if(body.categoryId!==undefined&&created.player.ratingCategoryId!==(body.categoryId||null)){
     const version=editVersion(body.playerExpectedUpdatedAt);
     await tx.player.update({where:{id:player.id,updatedAt:version},data:{ratingCategoryId:body.categoryId||null,updatedAt:nextEditVersion(version)}});
@@ -89,6 +91,7 @@ async function handlePATCH(request: NextRequest) {
     : requestedNumber && requestedNumber !== current.player.baseNumber ? requestedNumber : null;
   const status = body.status ?? current.status;
   const updated = await tx.rosterEntry.update({ where: { id: body.id,updatedAt:version }, data: { updatedAt:nextEditVersion(version),number: numberOverride, leadership: body.leadership ?? current.leadership, status, leftAt: status === "INACTIVE" ? current.leftAt ?? new Date() : null } });
+  await recordRosterParticipation(tx, current, updated.id, updated.status, updated.updatedAt);
   if(body.categoryId!==undefined&&current.player.ratingCategoryId!==(body.categoryId||null)){
    const playerVersion=editVersion(body.playerExpectedUpdatedAt);
    await tx.player.update({where:{id:updated.playerId,updatedAt:playerVersion},data:{ratingCategoryId:body.categoryId||null,updatedAt:nextEditVersion(playerVersion)}});
@@ -122,7 +125,7 @@ async function handlePUT(request: NextRequest) {
       const version = editVersion(change.expectedUpdatedAt);
       const requestedNumber = change.number.trim();
       const numberOverride = requestedNumber && requestedNumber !== item.player.baseNumber ? requestedNumber : null;
-      await tx.rosterEntry.update({
+      const updated = await tx.rosterEntry.update({
         where: { id: item.id, updatedAt: version, teamEntryId },
         data: {
           updatedAt: nextEditVersion(version),
@@ -132,6 +135,7 @@ async function handlePUT(request: NextRequest) {
           leftAt: change.status === "INACTIVE" ? item.leftAt ?? new Date() : null,
         },
       });
+      await recordRosterParticipation(tx, item, updated.id, updated.status, updated.updatedAt);
       if (item.player.ratingCategoryId !== (change.categoryId || null)) {
         const playerVersion = editVersion(change.playerExpectedUpdatedAt);
         await tx.player.update({

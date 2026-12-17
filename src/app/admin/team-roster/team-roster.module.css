@@ -35,3 +35,6 @@
   .toolbar > p { margin-bottom: 12px; }
   .page.page:global(.adminContent) :global(.rosterAdminActions) > :is(a, button) { flex: 1 1 120px; }
 }
+
+.participation { grid-column: 1 / -1; }
+.participation summary { cursor: pointer; }
