@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 
-export function rebuildPlayerStatisticsQuery(divisionId: string) {
+function playerStatisticsSource(divisionId: string) {
   return Prisma.sql`
     WITH division AS (
       SELECT ${divisionId}::text AS id
@@ -39,6 +39,11 @@ export function rebuildPlayerStatisticsQuery(divisionId: string) {
     ), stored AS (
       SELECT ps.* FROM "PlayerStatistic" ps JOIN entries ON entries.id = ps."teamEntryId"
     )
+  `;
+}
+
+export function rebuildPlayerStatisticsQuery(divisionId: string) {
+  return Prisma.sql`${playerStatisticsSource(divisionId)}
     INSERT INTO "PlayerStatistic"
       (id, "teamEntryId", "playerId", games, goals, assists, "penaltyMinutes", "updatedAt")
     SELECT gen_random_uuid()::text, "teamEntryId", "playerId",
@@ -51,5 +56,23 @@ export function rebuildPlayerStatisticsQuery(divisionId: string) {
     ON CONFLICT ("playerId", "teamEntryId") DO UPDATE
       SET games = excluded.games, goals = excluded.goals, assists = excluded.assists,
         "penaltyMinutes" = excluded."penaltyMinutes", "updatedAt" = excluded."updatedAt"
+  `;
+}
+
+export function previewPlayerStatisticsQuery(divisionId: string) {
+  return Prisma.sql`${playerStatisticsSource(divisionId)}
+    SELECT coalesce(c."teamEntryId", s."teamEntryId") AS "teamEntryId",
+      coalesce(c."playerId", s."playerId") AS "playerId",
+      ARRAY(SELECT DISTINCT e."matchId" FROM events e
+        WHERE e."teamEntryId" = c."teamEntryId" AND e."playerId" = c."playerId" ORDER BY e."matchId") AS "matchIds",
+      jsonb_build_object('games', coalesce(s.games, 0), 'goals', coalesce(s.goals, 0),
+        'assists', coalesce(s.assists, 0), 'penaltyMinutes', coalesce(s."penaltyMinutes", 0)) AS before,
+      jsonb_build_object('games', coalesce(c.games, 0), 'goals', coalesce(c.goals, 0),
+        'assists', coalesce(c.assists, 0), 'penaltyMinutes', coalesce(c."penaltyMinutes", 0)) AS comparison
+    FROM calculated c FULL JOIN stored s USING ("teamEntryId", "playerId")
+    WHERE (coalesce(c.games, 0), coalesce(c.goals, 0), coalesce(c.assists, 0), coalesce(c."penaltyMinutes", 0))
+      IS DISTINCT FROM
+      (coalesce(s.games, 0), coalesce(s.goals, 0), coalesce(s.assists, 0), coalesce(s."penaltyMinutes", 0))
+    ORDER BY "teamEntryId", "playerId"
   `;
 }

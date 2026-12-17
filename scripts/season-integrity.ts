@@ -5,6 +5,8 @@ import { competitionPublicPath, getDivisionPage, publicSlug } from "../src/lib/d
 import { prisma } from "../src/lib/prisma";
 import { compareSeasonSnapshots, type SeasonRecord, type SeasonSnapshot } from "../src/lib/season-integrity-snapshot";
 import { isEligibleForGoalieRanking } from "../src/lib/statistics-categories";
+import { previewPlayerStatisticsQuery } from "../src/lib/rebuild-player-statistics";
+import { inspectSeasonResults, type SkaterDifference } from "../src/lib/season-integrity-diagnostics";
 
 async function capture(): Promise<SeasonSnapshot> {
   const url = new URL(process.env.DATABASE_URL ?? "");
@@ -97,6 +99,33 @@ async function main() {
     console.log(`Сезон ${snapshot.metadata.activeSeason}, записей ${snapshot.records.length}`);
     return;
   }
+  if (action === "diagnose" && paths.length === 1) {
+    const snapshot = await capture();
+    const [teams, stages, references, divisions] = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY`;
+      const select = { id: true, divisionId: true };
+      return Promise.all([
+        tx.teamEntry.findMany({ select }),
+        tx.matchStage.findMany({ select }),
+        tx.legacyImportMap.findMany({ where: { entityType: "match" }, select: { entityId: true, source: true, legacyId: true } }),
+        tx.division.findMany({ select: { id: true }, orderBy: { id: "asc" } }),
+      ]);
+    });
+    const skaters = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY`;
+      const differences: SkaterDifference[] = [];
+      for (const { id } of divisions) {
+        differences.push(...await tx.$queryRaw<SkaterDifference[]>(previewPlayerStatisticsQuery(id)));
+      }
+      return differences;
+    }, { timeout: 60_000 });
+    const findings = inspectSeasonResults(snapshot.records, { teams, stages, references }, skaters);
+    const counts: Record<string, number> = {};
+    for (const finding of findings) counts[finding.kind] = (counts[finding.kind] ?? 0) + 1;
+    await writeFile(paths[0], JSON.stringify({ metadata: snapshot.metadata, counts, findings }, null, 2), { flag: "wx" });
+    console.log(JSON.stringify(counts));
+    return;
+  }
   if (action === "compare" && paths.length === 3) {
     const [before, after] = await Promise.all(paths.slice(0, 2).map(async (path) =>
       JSON.parse(await readFile(path, "utf8")) as SeasonSnapshot,
@@ -107,7 +136,7 @@ async function main() {
     if (differences.length) process.exitCode = 1;
     return;
   }
-  throw new Error("Использование: season-integrity.ts capture <снимок> | compare <до> <после> <отчёт>");
+  throw new Error("Использование: season-integrity.ts capture <снимок> | compare <до> <после> <отчёт> | diagnose <отчёт>");
 }
 
 main().catch((error: unknown) => {
