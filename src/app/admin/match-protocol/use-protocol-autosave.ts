@@ -56,7 +56,9 @@ export function useProtocolAutosave(
         active.failed = snapshot;
         active.conflict = response.status === 409;
         setConflict(active.conflict);
-        setSaveError(data.error || "Не удалось сохранить протокол.");
+        setSaveError(data.code === "AMBIGUOUS_EVENT_IDENTITY"
+          ? "События нельзя сопоставить однозначно. Скопируйте свои изменения, перезагрузите протокол и повторите правку."
+          : data.error || "Не удалось сохранить протокол.");
         return false;
       }
       active.version = data.updatedAt;

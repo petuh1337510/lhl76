@@ -1,3 +1,4 @@
+import { EventIdentityConflict, protocolEvents, saveProtocolEvents } from "./protocol-events";
 import { withAdmin } from "@/lib/admin-guard";
 import { parsePenaltyMinutes } from "@/lib/domain/penalty-minutes";
 import { NextRequest, NextResponse } from "next/server";
@@ -147,6 +148,7 @@ async function handlePUT(request: NextRequest) {
       updatedAt: true,
       isPlayoff: true,
       playoffSeriesId: true,
+      resultNote: true, goals: true, penalties: true, assists: true, penaltyShots: true, rosters: true,
     },
   });
   if (!match)
@@ -181,6 +183,31 @@ async function handlePUT(request: NextRequest) {
   }) : null;
   const archived = readArchivedMatchResult(oldDecision?.before ?? null);
   const keepEvents = isTechnical || archived !== null;
+  let events: ReturnType<typeof protocolEvents> | undefined;
+  if (!keepEvents) {
+    for (const field of ["goals", "penalties", "shootouts", "rosterEntryIds"]) {
+      const list = body[field];
+      if (list !== undefined && (!Array.isArray(list) || list.some(item => field === "rosterEntryIds"
+        ? typeof item !== "string" : !item || typeof item !== "object" || Array.isArray(item))))
+        return NextResponse.json({ error: "Некорректный список событий или состава." }, { status: 400 });
+    }
+    try {
+      events = protocolEvents(match, body);
+    } catch (error) {
+      if (!(error instanceof EventIdentityConflict)) throw error;
+      return NextResponse.json({
+        code: "AMBIGUOUS_EVENT_IDENTITY",
+        error: "Не удалось однозначно определить события. Перезагрузите протокол и повторите правку.",
+      }, { status: 409 });
+    }
+    body = {
+      ...body, ...events,
+      status: body.status ?? match.status,
+      rosterEntryIds: body.rosterEntryIds ?? match.rosters.map(row => row.rosterEntryId),
+      resultNote: body.resultNote === undefined ? match.resultNote : body.resultNote,
+      protocolData: { ...(!wasTechnical && typeof match.protocolData === "object" ? match.protocolData : {}), ...body.protocolData },
+    };
+  }
   if (keepEvents) {
     body = {
       ...body,
@@ -350,8 +377,6 @@ async function handlePUT(request: NextRequest) {
     ? readContributions(archived.protocolData?.statContributions)
     : isTechnical || ["SCHEDULED", "POSTPONED", "CANCELLED"].includes(body.status)
       ? [] : derived.contributions;
-  const persistedGoals = resultType === "TECHNICAL" ? [] : body.goals || [];
-  const persistedPenalties = resultType === "TECHNICAL" ? [] : body.penalties || [];
   const persistedShootouts = resultType === "TECHNICAL" ? [] : body.shootouts || [];
   let finalHomeScore = archived?.homeScore ?? (isTechnical ? 0 : derived.homeScore);
   let finalAwayScore = archived?.awayScore ?? (isTechnical ? 0 : derived.awayScore);
@@ -427,95 +452,7 @@ async function handlePUT(request: NextRequest) {
     const matchStatisticEntries = matchPlayerStatisticEntriesQuery(match.divisionId, match.id);
     const previousEntries = !wasTechnical && (match.status === "LIVE" || match.status === "FINAL")
       ? await tx.$queryRaw<MatchStatisticEntry[]>(matchStatisticEntries) : [];
-    if (!keepEvents) {
-      await tx.assist.deleteMany({ where: { matchId: body.matchId } });
-      await tx.goal.deleteMany({ where: { matchId: body.matchId } });
-      await tx.penalty.deleteMany({ where: { matchId: body.matchId } });
-      await tx.penaltyShot.deleteMany({ where: { matchId: body.matchId } });
-      await tx.matchRoster.deleteMany({ where: { matchId: body.matchId } });
-      if (requestedRosterIds.length)
-        await tx.matchRoster.createMany({
-          data: requestedRosterIds.map((rosterEntryId) => ({
-            matchId: body.matchId,
-            rosterEntryId,
-            numberOverride: body.numberOverrides?.[rosterEntryId] || null,
-          })),
-        });
-      for (const goal of persistedGoals) {
-        if (
-          goal.situation === "PENALTY_SHOT" &&
-          goal.penaltyShotOutcome === "miss"
-        ) {
-          await tx.penaltyShot.create({
-            data: {
-              matchId: body.matchId,
-              teamEntryId: goal.teamEntryId,
-              playerId: goal.scorerId,
-              phase: "IN_GAME",
-              attemptOrder: Number(goal.attemptOrder) || 1,
-              period: Number(goal.period) || null,
-              clockSeconds: goal.clockSeconds != null && Number.isFinite(Number(goal.clockSeconds))
-                ? Number(goal.clockSeconds)
-                : null,
-              scored: false,
-            },
-          });
-          continue;
-        }
-        const created = await tx.goal.create({
-          data: {
-            matchId: body.matchId,
-            teamEntryId: goal.teamEntryId,
-            scorerId: goal.scorerId,
-            period: Number(goal.period) || null,
-            clockSeconds: goal.clockSeconds != null && Number.isFinite(Number(goal.clockSeconds))
-              ? Number(goal.clockSeconds)
-              : null,
-            situation: goal.situation || "5X5",
-          },
-        });
-        const assistants = [goal.assist1Id, goal.assist2Id].filter(Boolean);
-        if (assistants.length)
-          await tx.assist.createMany({
-            data: assistants.map((playerId: string, index: number) => ({
-              goalId: created.id,
-              matchId: body.matchId,
-              teamEntryId: goal.teamEntryId,
-              playerId,
-              order: index + 1,
-            })),
-          });
-      }
-      if (persistedShootouts.length)
-        await tx.penaltyShot.createMany({
-          data: persistedShootouts.map((shot: any, index: number) => ({
-            matchId: body.matchId,
-            teamEntryId: shot.teamEntryId,
-            playerId: shot.playerId,
-            goalieId: shot.goalieId || null,
-            phase: "SHOOTOUT",
-            attemptOrder: index + 1,
-            period: null,
-            clockSeconds: null,
-            scored: Boolean(shot.scored),
-          })),
-        });
-      if (persistedPenalties.length)
-        await tx.penalty.createMany({
-          data: persistedPenalties.map((penalty: any) => ({
-            matchId: body.matchId,
-            teamEntryId: penalty.teamEntryId,
-            playerId: penalty.playerId || null,
-            period: Number(penalty.period) || null,
-            clockSeconds: penalty.clockSeconds != null && Number.isFinite(Number(penalty.clockSeconds))
-              ? Number(penalty.clockSeconds)
-              : null,
-            minutes: parsePenaltyMinutes(penalty.minutes)!,
-            reasonCode: penalty.reasonCode || null,
-            reason: penalty.reason || null,
-          })),
-        });
-    }
+    if (events) await saveProtocolEvents(tx, match, events, requestedRosterIds, body.numberOverrides);
     const previousMap = new Map(
       previousContributions.map((row) => [
         `${row.playerId}:${row.teamEntryId}`,
