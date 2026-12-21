@@ -413,7 +413,7 @@ export default function MatchProtocolPage() {
     if (!validMatchTime(goal.time)) { setGoalFormError("Укажите время матча в формате ММ:СС."); return; }
     const participants = [goal.scorerId, goal.assist1Id, goal.assist2Id].filter(Boolean);
     if (new Set(participants).size !== participants.length) { setGoalFormError("Автор и ассистенты должны быть разными игроками."); return; }
-    const x = { ...goal, id: goal.id || `g-${Date.now()}` };
+    const x = { ...goal, id: goal.id || `g-${crypto.randomUUID()}` };
     const nextGoals =
       editGoal === null
         ? [...goals, x]
@@ -428,7 +428,7 @@ export default function MatchProtocolPage() {
     if (penaltyTarget === "player" && !penalty.playerId) { setPenaltyFormError("Выберите игрока или командный штраф."); return; }
     if (!validMatchTime(penalty.time)) { setPenaltyFormError("Укажите время матча в формате ММ:СС."); return; }
     if (parsePenaltyMinutes(penalty.minutes) === null) { setPenaltyFormError("Укажите целое количество штрафных минут или ШБ."); return; }
-    const x = { ...penalty, playerId: penaltyTarget === "team" ? "" : penalty.playerId, id: penalty.id || `p-${Date.now()}` };
+    const x = { ...penalty, playerId: penaltyTarget === "team" ? "" : penalty.playerId, id: penalty.id || `p-${crypto.randomUUID()}` };
     setPenalties((a) =>
       editPenalty === null
         ? [...a, x]
@@ -920,7 +920,7 @@ export default function MatchProtocolPage() {
                   setShootouts([
                     ...shootouts,
                     {
-                      id: `b-${Date.now()}`,
+                      id: `b-${crypto.randomUUID()}`,
                       teamEntryId: match.homeTeamEntryId,
                       playerId:
                         selectedFor(match.homeTeamEntryId)[0]?.playerId || "",
