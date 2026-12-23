@@ -1,4 +1,4 @@
-import { PublicImage } from "@/components/public-image";
+import { PlayerPortrait } from "@/components/player-portrait";
 import {safeHref} from '@/lib/editorial-url';
 import Link from "next/link";
 
@@ -24,7 +24,7 @@ export default async function LaureatesPage() {
       <div className="leagueCatalogShell leagueCatalogBody">
         {laureates.length ? <div className="leagueLaureateGrid">{laureates.map((item) => {
           const content = <>
-            <div>{item.imageUrl ? <PublicImage width={960} height={540} sizes="(max-width: 600px) 92vw, (max-width: 1000px) 45vw, 640px" src={item.imageUrl} alt="" /> : <span>{item.name.slice(0, 1)}</span>}<i>★</i></div>
+            <div>{item.imageUrl ? <PlayerPortrait width={960} height={540} sizes="(max-width: 600px) 92vw, (max-width: 1000px) 45vw, 640px" src={item.imageUrl} alt="" /> : <span>{item.name.slice(0, 1)}</span>}<i>★</i></div>
             <small>{item.category}{item.season ? ` · ${item.season}` : ""}</small>
             <h2>{item.name}</h2>
             <b>{item.title}</b>

@@ -1,4 +1,5 @@
 "use client";
+import { PlayerPortrait } from "@/components/player-portrait";
 import { createHomeRefresh } from "@/lib/home-refresh";
 import { useBroadcastBoundaryClock } from "@/components/broadcast-clock";
 import { broadcastTiming, broadcastStatusLabel, type BroadcastStatus } from "@/lib/broadcast-status";
@@ -645,7 +646,7 @@ export default function Home({ initialMatches, initialSummary, initialNow }: { i
             <div className="sectionTitle"><div><small>ГОРДОСТЬ ЛИГИ</small><h2>ЛАУРЕАТЫ</h2></div><Link prefetch={false} href="/laureates">ВСЕ ЛАУРЕАТЫ →</Link></div>
             <div className="homeLaureateGrid">{homeSummary!.laureates.map((item) => {
               const content = <>
-                <div>{item.imageUrl?<PublicImage width={960} height={540} sizes="(max-width: 600px) 92vw, (max-width: 1000px) 45vw, 640px" src={item.imageUrl} alt=""/>:<span>{item.name.slice(0,1)}</span>}<i>★</i></div>
+                <div>{item.imageUrl?<PlayerPortrait width={960} height={540} sizes="(max-width: 600px) 92vw, (max-width: 1000px) 45vw, 640px" src={item.imageUrl} alt=""/>:<span>{item.name.slice(0,1)}</span>}<i>★</i></div>
                 <small>{item.category}{item.season?` · ${item.season}`:""}</small><h3>{item.name}</h3><b>{item.title}</b>{item.teamName?<p>{item.teamName}</p>:null}
               </>;
               return item.link

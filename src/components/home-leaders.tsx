@@ -1,5 +1,6 @@
 "use client";
 
+import { PlayerPortrait } from "@/components/player-portrait";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { DivisionPlayerStatistic, DivisionTeam } from "@/lib/division-page";
@@ -41,7 +42,7 @@ export function HomeLeaders({ players, teams, href }: { players: DivisionPlayerS
               const value = player[category.metric];
               return <li className={styles.row} key={player.key}>
                 <Link prefetch={false} href={`/player/${player.slug}`} className={styles.portrait} aria-label={`Карточка игрока ${player.name}`}>
-                  <PublicImage src={player.photoUrl || "/images/player-placeholder.svg"} alt={player.name} width={192} height={256} sizes="(max-width: 600px) 72px, 80px" />
+                  <PlayerPortrait src={player.photoUrl} alt={player.name} width={192} height={256} sizes="(max-width: 600px) 72px, 80px" />
                   <span className={styles.rank} aria-label={`${index + 1} место`}>{index + 1}</span>
                 </Link>
                 <div className={styles.identity}>

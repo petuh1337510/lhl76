@@ -1,4 +1,5 @@
 "use client";
+import { PlayerPortrait } from "@/components/player-portrait";
 import { RecentMatchLink } from "@/components/recent-match-link";
 import { formatGoalDifference } from "@/lib/format-goal-difference";
 
@@ -39,7 +40,6 @@ type StatSort =
   | "savePercentage"
   | "goalsAgainstAverage";
 
-const FALLBACK_PHOTO = "/images/player-placeholder.svg";
 
 function pluralTeams(value: number) {
   if (value % 10 === 1 && value % 100 !== 11) return "команда";
@@ -424,7 +424,7 @@ export function DivisionPageClient({ data }: { data: DivisionPageData }) {
                       <td>{(statPage - 1) * statPageSize + index + 1}</td>
                       <td>
                         <Link href={withReturn(`/player/${player.slug}`, location)}>
-                          <PublicImage width={240} height={320} sizes="240px" src={player.photoUrl || FALLBACK_PHOTO} alt="" />
+                          <PlayerPortrait width={240} height={320} sizes="240px" src={player.photoUrl} alt="" />
                           <strong>
                             {player.name}
                             <small>{player.position}</small>

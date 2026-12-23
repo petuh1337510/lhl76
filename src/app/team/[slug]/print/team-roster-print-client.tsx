@@ -1,5 +1,6 @@
 "use client";
 
+import { PlayerPortrait } from "@/components/player-portrait";
 import { PublicImage } from "@/components/public-image";
 
 
@@ -7,7 +8,6 @@ import { useEffect, useState } from "react";
 import type { TeamProfileCompetition, TeamProfileData, TeamProfilePlayer } from "@/lib/team-profile";
 import styles from "./print.module.css";
 
-const FALLBACK_PHOTO = "/images/player-placeholder.svg";
 
 function positionShort(position: string) {
   const value = position.toLocaleLowerCase("ru");
@@ -51,7 +51,7 @@ export function TeamRosterPrintClient({ team, competition, preview }: {
   const renderPlayer = (player: TeamProfilePlayer) => <article className={styles.player} key={player.id}>
     <b className={styles.number}>{player.number}</b>
     {player.leadership && <em className={styles.leadership}>{player.leadership}</em>}
-    <PublicImage width={240} height={320} sizes="240px" loading="eager" className={styles.photo} src={player.photoUrl || FALLBACK_PHOTO} alt={`Фотография игрока ${player.lastName} ${player.firstName}`} />
+    <PlayerPortrait width={240} height={320} sizes="240px" loading="eager" className={styles.photo} src={player.photoUrl} alt={`Фотография игрока ${player.lastName} ${player.firstName}`} />
     <div className={styles.identity}><strong>{player.lastName}</strong><span>{player.firstName}</span><small>{player.birthDate}</small></div>
     <aside className={styles.marks}><span>{positionShort(player.position)}</span><strong>{player.qualification}</strong></aside>
   </article>;

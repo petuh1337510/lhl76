@@ -1,6 +1,6 @@
 "use client";
+import { PlayerPortrait } from "@/components/player-portrait";
 import Link from "next/link";
-import { PublicImage } from "./public-image";
 import { UiIcon } from "./ui-icon";
 import { usePublicLocation } from "./use-public-url-state";
 import { withReturn } from "@/lib/public-navigation";
@@ -24,7 +24,7 @@ export function StatisticsOverview({ players }: { players: DivisionPlayerStatist
         return <li key={player.key} className={index === 0 ? styles.first : undefined}>
           <span className={styles.rank}>{index + 1}</span>
           <Link className={styles.player} href={withReturn(`/player/${player.slug}`, location)}>
-            <PublicImage src={player.photoUrl || "/images/player-placeholder.svg"} width={160} height={212} sizes={index === 0 ? "76px" : "40px"} alt="" />
+            <PlayerPortrait src={player.photoUrl} width={160} height={212} sizes={index === 0 ? "76px" : "40px"} alt="" />
             <span><strong>{player.name}</strong><small>{player.teamName}</small></span>
           </Link>
           <span className={styles.value}><b>{value === null ? "—" : category.metric === "goalsAgainstAverage" ? value.toFixed(2) : category.metric === "savePercentage" ? value.toFixed(1) : value}</b>{index === 0 && <small>{category.unit}</small>}</span>

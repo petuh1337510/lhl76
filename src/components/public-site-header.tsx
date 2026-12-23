@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { UiIcon } from "@/components/ui-icon";
 import { createContext, useContext, useEffect, useRef } from "react";
+import { usePublicScroll } from "@/components/use-public-scroll";
 import { usePublicLocation } from "@/components/use-public-url-state";
 import type { PublicSiteContext } from "@/lib/public-site-context";
 import styles from "./public-admin-return.module.css";
@@ -22,6 +23,7 @@ const SiteContext = createContext<PublicSiteContext | null>(null);
 const AdminNameContext = createContext<string | null>(null);
 export function PublicSiteProvider({ context, adminName = null, children }: { context: PublicSiteContext | null; adminName?: string | null; children: React.ReactNode }) {
   const router = useRouter();
+  usePublicScroll();
   useEffect(() => {
     // Next restores the previous route tree on Back/Forward, even for dynamic pages.
     // Wait until the history transition has selected the destination before refreshing.

@@ -1,4 +1,5 @@
 "use client";
+import { PlayerPortrait } from "@/components/player-portrait";
 import {localMediaUrl} from '@/lib/local-media';
 import {safeHref} from '@/lib/editorial-url';
 
@@ -31,7 +32,6 @@ type RosterFilter =
   | "Дисквалифицированные";
 type StatSort = "games" | "goals" | "assists" | "penalty" | "points";
 
-const FALLBACK_PHOTO = "/images/player-placeholder.svg";
 const tabs: Array<[TeamTab, string]> = [
   ["about", "О команде"],
   ["roster", "Состав"],
@@ -122,9 +122,8 @@ export function TeamProfileClient({ team }: { team: TeamProfileData }) {
               className={`rosterCard ${player.suspended ? "rosterCardSuspended" : ""}`}
             >
               <div className="rosterCardPhoto">
-                {/* Use the already prepared player asset without generating a derivative at request time. */}
-                <PublicImage width={240} height={320} unoptimized skeleton
-                  src={player.photoUrl || FALLBACK_PHOTO}
+                <PlayerPortrait width={240} height={320} skeleton
+                  src={player.photoUrl}
                   alt={`Фотография игрока ${player.lastName} ${player.firstName}`}
                 />
                 <em># {player.number}</em>
@@ -487,8 +486,8 @@ export function TeamProfileClient({ team }: { team: TeamProfileData }) {
                               <td>{index + 1}</td>
                               <td>
                                 <Link href={withReturn(`/player/${player.slug}`, location)} prefetch={false}>
-                                  <PublicImage width={240} height={320} sizes="(max-width: 700px) 42px, 47px" skeleton
-                                    src={player.photoUrl || FALLBACK_PHOTO}
+                                  <PlayerPortrait width={240} height={320} sizes="(max-width: 700px) 42px, 47px" skeleton
+                                    src={player.photoUrl}
                                     alt=""
                                   />
                                   <strong>

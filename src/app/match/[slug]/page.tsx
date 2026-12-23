@@ -1,3 +1,4 @@
+import { PlayerPortrait } from "@/components/player-portrait";
 import { UiIcon } from "@/components/ui-icon";
 import { PublicImage } from "@/components/public-image";
 import Link from "next/link";
@@ -132,7 +133,7 @@ function Roster({
                 {group.players.map((player) => (
                   <MatchPlayerLink className="publicRosterPlayer" slug={player.slug} key={player.id}>
                     <i>
-                      <PublicImage width={240} height={320} sizes="240px" src={player.photoUrl || "/images/player-placeholder.svg"} alt="" />
+                      <PlayerPortrait width={240} height={320} sizes="240px" src={player.photoUrl} alt="" />
                     </i>
                     <span>
                       <strong>{player.name}</strong>
@@ -180,7 +181,7 @@ function MatchStatistics({
           {players.map((player) => (
             <MatchPlayerLink className="matchPlayerStatRow" slug={player.slug} key={player.id}>
               <span>
-                <i><PublicImage width={240} height={320} sizes="240px" src={player.photoUrl || "/images/player-placeholder.svg"} alt="" /></i>
+                <i><PlayerPortrait width={240} height={320} sizes="240px" src={player.photoUrl} alt="" /></i>
                 <em>#{player.number}</em>
                 <strong>{player.name}</strong>
               </span>
@@ -218,7 +219,7 @@ function MatchGoalieStatistics({
             const content = (
               <>
                 <span>
-                  <i><PublicImage width={240} height={320} sizes="240px" src={player.photoUrl || "/images/player-placeholder.svg"} alt="" /></i>
+                  <i><PlayerPortrait width={240} height={320} sizes="240px" src={player.photoUrl} alt="" /></i>
                   <strong>{player.name}</strong>
                 </span>
                 <b>{player.timePlayed}</b>
@@ -463,7 +464,7 @@ export default async function MatchPage({
                         >
                           <time>{event.minute || "—"}</time>
                           <div className="matchTimelineInfo">
-                            <i><PublicImage width={240} height={320} sizes="240px" src={player?.photoUrl || "/images/player-placeholder.svg"} alt="" /></i>
+                            <i><PlayerPortrait width={240} height={320} sizes="240px" src={player?.photoUrl} alt="" /></i>
                             <p>
                               <b>
                                 {player?.slug ? (
