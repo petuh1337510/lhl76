@@ -1,10 +1,10 @@
 import { unstable_cache } from "next/cache";
+import { vkPhotoOriginal, vkPhotoPreview, type VkPhotoSize, type VkPhotoPreview } from "./vk-photo-preview";
 
 const API_VERSION = "5.199";
 const VK_ALBUM_SLUG = /^vk-photo-(\d+)-(\d+)$/;
 
 type VkApiResult<T> = { response?: T; error?: { error_code: number; error_msg: string } };
-type VkPhotoSize = { url: string; width: number; height: number };
 type VkPhoto = { sizes?: VkPhotoSize[] };
 export type VkAlbum = {
   id: number;
@@ -77,7 +77,9 @@ async function requestVkMethod<T>(method: string, params: Record<string, string>
   return result.response;
 }
 
-export async function loadVkPhotoAlbum(ownerId: number, albumId: number): Promise<VkPhotoAlbum | null> {
+type VkPhotoAlbumSnapshot = VkPhotoAlbum & { previews: Array<VkPhotoPreview | null> };
+
+export async function loadVkPhotoAlbumSnapshot(ownerId: number, albumId: number): Promise<VkPhotoAlbumSnapshot | null> {
   const token = process.env.VK_API_ACCESS_TOKEN;
   if (!token) throw new Error("Для синхронизации фото нужен серверный токен VK_API_ACCESS_TOKEN");
   if (!Number.isSafeInteger(ownerId) || !Number.isSafeInteger(albumId) || albumId <= 0) {
@@ -95,7 +97,8 @@ export async function loadVkPhotoAlbum(ownerId: number, albumId: number): Promis
   if (!album) return null;
 
   const photos: string[] = [];
-  for (let offset = 0; ; offset += 1000) {
+  const previews: Array<VkPhotoPreview | null> = [];
+  for (let offset = 0; ;) {
     const page = await vkMethod<{ count: number; items: VkPhoto[] }>("photos.get", {
       owner_id, album_id, photo_sizes: "1", count: "1000", offset: String(offset),
     }, token).catch(error => {
@@ -104,26 +107,37 @@ export async function loadVkPhotoAlbum(ownerId: number, albumId: number): Promis
     });
     if (page === null) return null;
     for (const photo of page.items) {
-      const size = photo.sizes?.filter((item) => item.url && item.width >= 640)
-        .sort((a, b) => b.width * b.height - a.width * a.height)[0]
-        ?? photo.sizes?.filter((item) => item.url).sort((a, b) => b.width * b.height - a.width * a.height)[0];
-      if (size) photos.push(size.url);
+      const original = vkPhotoOriginal(photo.sizes);
+      if (original) {
+        photos.push(original.url);
+        previews.push(vkPhotoPreview(photo.sizes));
+      }
     }
-    if (offset + page.items.length >= page.count) break;
+    offset += page.items.length;
+    if (offset >= page.count) break;
     if (!page.items.length) throw new Error("VK вернул неполный список фотографий");
   }
   return {
     title: album.title,
     description: album.description?.trim() || null,
     photos,
+    previews,
     coverUrl: vkAlbumCover(album) || photos[0] || null,
     eventDate: album.created ? new Date(album.created * 1000) : null,
   };
 }
 
+// The administration workflow persists the established string-only snapshot.
+export async function loadVkPhotoAlbum(ownerId: number, albumId: number): Promise<VkPhotoAlbum | null> {
+  const snapshot = await loadVkPhotoAlbumSnapshot(ownerId, albumId);
+  if (!snapshot) return null;
+  const { title, description, photos, coverUrl, eventDate } = snapshot;
+  return { title, description, photos, coverUrl, eventDate };
+}
+
 export const getCachedVkPhotoAlbum = unstable_cache(
-  loadVkPhotoAlbum,
-  ["vk-photo-album"],
+  loadVkPhotoAlbumSnapshot,
+  ["vk-photo-album-v2"],
   { revalidate: 3600, tags: ["vk-photos"] },
 );
 
@@ -134,14 +148,15 @@ export async function loadVkCommunityAlbums() {
   if (group.type !== "group" || !Number.isSafeInteger(group.object_id)) throw new Error("Не найдена группа ЛХЛ-76");
   const ownerId = -group.object_id;
   const albums: VkAlbum[] = [];
-  for (let offset = 0; ; offset += 100) {
+  for (let offset = 0; ;) {
     const page = await vkMethod<{ count: number; items: VkAlbum[] }>("photos.getAlbums", {
       owner_id: String(ownerId), need_covers: "1", photo_sizes: "1", count: "100", offset: String(offset),
     }, token);
     albums.push(...page.items.filter(album => album.id > 0));
     if (!page.items.length && page.count > offset) throw new Error("VK вернул неполный список альбомов");
+    offset += page.items.length;
     // getAlbums count can describe this page, unlike photos.get's total count.
-    if (page.items.length < 100) break;
+    if (page.items.length < 100 && page.count <= offset) break;
   }
   albums.sort((a, b) => (b.created ?? 0) - (a.created ?? 0) || b.id - a.id);
   return { ownerId, albums };

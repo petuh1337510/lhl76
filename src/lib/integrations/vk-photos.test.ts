@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { loadVkCommunityAlbums, loadVkPhotoAlbum, parseVkAlbumSlug, parseVkAlbumUrl, vkAlbumSlug, vkAlbumCover } from "./vk-photos";
+import { loadVkCommunityAlbums, loadVkPhotoAlbum, loadVkPhotoAlbumSnapshot, parseVkAlbumSlug, parseVkAlbumUrl, vkAlbumSlug, vkAlbumCover } from "./vk-photos";
 
 describe("VK photo albums", () => {
   it("uses the VK album cover returned as sizes when thumb_src is absent", () => {
@@ -27,6 +27,18 @@ describe("VK photo albums", () => {
 const apiResponse = (response: unknown) => ({ ok: true, json: async () => ({ response }) });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 describe("VK API snapshots", () => {
+  it("keeps originals and previews aligned across short photo pages", async () => {
+    vi.stubEnv("VK_API_ACCESS_TOKEN", "test-only");
+    const sizes = [{ url: "https://sun9.userapi.com/small.jpg", width: 360, height: 480 }, { url: "https://sun9.userapi.com/original.jpg", width: 1920, height: 2560 }];
+    const fetcher = vi.fn().mockResolvedValueOnce(apiResponse({ items: [{ id: 456, title: "Test", size: 2 }] }))
+      .mockResolvedValueOnce(apiResponse({ count: 2, items: [{ sizes }] }))
+      .mockResolvedValueOnce(apiResponse({ count: 2, items: [{ sizes: [sizes[1]] }] }));
+    vi.stubGlobal("fetch", fetcher);
+    const snapshot = await loadVkPhotoAlbumSnapshot(-123, 456);
+    expect(snapshot?.photos).toEqual([sizes[1].url, sizes[1].url]);
+    expect(snapshot?.previews).toEqual([{ url: sizes[0].url, srcSet: `${sizes[0].url} 360w` }, null]);
+    expect(fetcher.mock.calls[2][1].body.get("offset")).toBe("1");
+  });
   it("resolves the configured community and retrieves all catalogue pages", async () => {
     vi.stubEnv("VK_API_ACCESS_TOKEN", "test-only");
     const fetcher = vi.fn().mockResolvedValueOnce(apiResponse({ type: "group", object_id: 123 }))
