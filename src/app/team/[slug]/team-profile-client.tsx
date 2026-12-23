@@ -117,11 +117,13 @@ export function TeamProfileClient({ team }: { team: TeamProfileData }) {
           {players.map((player) => (
             <Link
               href={withReturn(`/player/${player.slug}`, location)}
+              prefetch={false}
               key={player.id}
               className={`rosterCard ${player.suspended ? "rosterCardSuspended" : ""}`}
             >
               <div className="rosterCardPhoto">
-                <PublicImage width={240} height={320} sizes="240px"
+                {/* Matches the portrait widths in polish.css, including the 700px breakpoint. */}
+                <PublicImage width={240} height={320} sizes="(max-width: 700px) 82px, 99px" skeleton
                   src={player.photoUrl || FALLBACK_PHOTO}
                   alt={`Фотография игрока ${player.lastName} ${player.firstName}`}
                 />
@@ -484,8 +486,8 @@ export function TeamProfileClient({ team }: { team: TeamProfileData }) {
                             <tr key={player.playerId}>
                               <td>{index + 1}</td>
                               <td>
-                                <Link href={withReturn(`/player/${player.slug}`, location)}>
-                                  <PublicImage width={240} height={320} sizes="240px"
+                                <Link href={withReturn(`/player/${player.slug}`, location)} prefetch={false}>
+                                  <PublicImage width={240} height={320} sizes="(max-width: 700px) 42px, 47px" skeleton
                                     src={player.photoUrl || FALLBACK_PHOTO}
                                     alt=""
                                   />

@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { publicPlayerStats } from "./public-player-stats";
 
 import { calculateStandings } from "@/lib/domain/standings";
@@ -158,11 +159,11 @@ export function competitionPublicPath(
 
 import { formatPeriodScores as scorePeriods } from "./format-period-scores";
 
-export async function getDivisionPage(
+export const resolveDivisionRoute = cache(async function resolveDivisionRoute(
   seasonPath: string,
   requestedCompetition: string,
   requestedDivision: string,
-): Promise<DivisionPageData | null> {
+) {
   const seasons = await prisma.season.findMany({
     orderBy: { startsAt: "desc" },
     include: {
@@ -188,6 +189,17 @@ export async function getDivisionPage(
       item.slug === requestedDivision,
   );
   if (!division) return null;
+  return { seasons, season, competition, division };
+});
+
+export async function getDivisionPage(
+  seasonPath: string,
+  requestedCompetition: string,
+  requestedDivision: string,
+): Promise<DivisionPageData | null> {
+  const resolved = await resolveDivisionRoute(seasonPath, requestedCompetition, requestedDivision);
+  if (!resolved) return null;
+  const { seasons, season, competition, division } = resolved;
 
   const choices: DivisionChoice[] = seasons.flatMap((seasonItem) =>
     seasonItem.competitions.flatMap((competitionItem) => {

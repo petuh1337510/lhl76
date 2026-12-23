@@ -1,4 +1,25 @@
 /* Layout stabilization only; the established visual design is unchanged. */
+/* Portraits keep their existing CSS dimensions while the lazy request is pending.
+   The background sits behind the image, so decoded pixels appear immediately. */
+.rosterCardPhoto > img[data-image-loading],
+.teamProfile .teamStatisticsTable img[data-image-loading] {
+  background-image: linear-gradient(110deg, #e2e9ef 30%, #f3f6fa 50%, #e2e9ef 70%);
+  background-size: 200% 100%;
+  animation: roster-photo-loading 1.6s ease-in-out infinite;
+}
+
+@keyframes roster-photo-loading {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rosterCardPhoto > img[data-image-loading],
+  .teamProfile .teamStatisticsTable img[data-image-loading] {
+    animation: none;
+  }
+}
+
 html { scrollbar-gutter: stable; }
 body { font-synthesis: none; }
 .siteHeaderLeague { position: relative; isolation: isolate; }

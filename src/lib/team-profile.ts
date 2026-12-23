@@ -87,6 +87,10 @@ const TEAM_SLUG_ALIASES: Record<string, string> = {
   tanki: "hctanki76",
 };
 
+export function resolveTeamSlug(slug: string) {
+  return TEAM_SLUG_ALIASES[slug] ?? slug;
+}
+
 const dateOnly = (value: Date | null) =>
   value
     ? new Intl.DateTimeFormat("ru-RU", { timeZone: birthDateTimeZone }).format(
@@ -134,7 +138,7 @@ import { formatPeriodScores as periodScores } from "./format-period-scores";
 export async function getTeamProfile(
   requestedSlug: string,
 ): Promise<TeamProfileData | null> {
-  const resolvedSlug = TEAM_SLUG_ALIASES[requestedSlug] ?? requestedSlug;
+  const resolvedSlug = resolveTeamSlug(requestedSlug);
   const team = await prisma.team.findFirst({
     where: { slug: resolvedSlug, deletedAt: null },
     include: {
