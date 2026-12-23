@@ -122,8 +122,8 @@ export function TeamProfileClient({ team }: { team: TeamProfileData }) {
               className={`rosterCard ${player.suspended ? "rosterCardSuspended" : ""}`}
             >
               <div className="rosterCardPhoto">
-                {/* Matches the portrait widths in polish.css, including the 700px breakpoint. */}
-                <PublicImage width={240} height={320} sizes="(max-width: 700px) 82px, 99px" skeleton
+                {/* Use the already prepared player asset without generating a derivative at request time. */}
+                <PublicImage width={240} height={320} unoptimized skeleton
                   src={player.photoUrl || FALLBACK_PHOTO}
                   alt={`Фотография игрока ${player.lastName} ${player.firstName}`}
                 />
