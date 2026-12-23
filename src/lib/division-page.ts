@@ -1,4 +1,5 @@
 import "server-only";
+import { publicPlayerStats } from "./public-player-stats";
 
 import { calculateStandings } from "@/lib/domain/standings";
 import { calculateGoalieMetrics } from "@/lib/domain/goalie-statistics";
@@ -210,28 +211,46 @@ export async function getDivisionPage(
     }),
   );
 
-  const [details, goalieProtocols] = await Promise.all([prisma.division.findUnique({
+  const teamSelect = { slug: true, name: true, city: true, logoUrl: true, calendarAccent: true } as const;
+  const [details, goalieProtocols, playoffs] = await Promise.all([prisma.division.findUnique({
     where: { id: division.id },
-    include: {
+    select: {
       teamEntries: {
-        include: {
-          team: true,
-          playerStats: { where: { player: { deletedAt: null } }, include: { player: true } },
+        select: {
+          id: true,
+          team: { select: teamSelect },
+          playerStats: publicPlayerStats,
         },
       },
       matches: {
         orderBy: { startsAt: "asc" },
-        include: {
-          stage: true,
-          venue: true,
-          penalties: true,
-          homeTeamEntry: { include: { team: true } },
-          awayTeamEntry: { include: { team: true } },
+        select: {
+          id: true, slug: true, startsAt: true, status: true, resultType: true,
+          homeTeamEntryId: true, awayTeamEntryId: true, homeScore: true, awayScore: true,
+          protocolData: true, periodScores: true, isPlayoff: true,
+          stage: { select: { name: true, type: true, countsForStandings: true } },
+          venue: { select: { name: true, city: true } },
+          penalties: { select: { teamEntryId: true, minutes: true } },
         },
       },
     },
-  }), getGoalieProtocolStatistics({ divisionId: division.id })]);
+  }), getGoalieProtocolStatistics({ divisionId: division.id }),
+    prisma.playoff.findMany({ where: { divisionId: division.id, published: true }, include: playoffInclude }),
+  ]);
   if (!details) return null;
+
+  const matchTeams = new Map(details.teamEntries.map(entry => [entry.id, entry.team]));
+  // A cross-division opponent may be absent from the standings. Fetch only missing entries.
+  const missing = new Set(details.matches.flatMap(match =>
+    [match.homeTeamEntryId, match.awayTeamEntryId].filter(id => !matchTeams.has(id)),
+  ));
+  if (missing.size) {
+    const opponents = await prisma.teamEntry.findMany({
+      where: { id: { in: [...missing] } },
+      select: { id: true, team: { select: teamSelect } },
+    });
+    for (const entry of opponents) matchTeams.set(entry.id, entry.team);
+  }
 
   const standingsMatches = details.matches.filter(
     (match) => match.status === "FINAL" && !match.isPlayoff && match.stage.countsForStandings,
@@ -316,12 +335,12 @@ export async function getDivisionPage(
                 : ("l" as const),
           matchSlug: match.slug,
           startsAt: match.startsAt?.toISOString() ?? null,
-          homeName: match.homeTeamEntry.team.name,
-          awayName: match.awayTeamEntry.team.name,
+          homeName: matchTeams.get(match.homeTeamEntryId)!.name,
+          awayName: matchTeams.get(match.awayTeamEntryId)!.name,
           homeScore: match.homeScore,
           awayScore: match.awayScore,
           technical: match.resultType === "TECHNICAL",
-          matchTitle: `${match.homeTeamEntry.team.name} — ${match.awayTeamEntry.team.name}: ${match.homeScore}:${match.awayScore}${match.resultType === "TECHNICAL" ? " (технический результат)" : ""}`,
+          matchTitle: `${matchTeams.get(match.homeTeamEntryId)!.name} — ${matchTeams.get(match.awayTeamEntryId)!.name}: ${match.homeScore}:${match.awayScore}${match.resultType === "TECHNICAL" ? " (технический результат)" : ""}`,
         };
       });
     return {
@@ -361,20 +380,8 @@ export async function getDivisionPage(
         : null,
       stageName: match.stage.name,
       stageType: match.stage.type,
-      home: {
-        slug: match.homeTeamEntry.team.slug,
-        name: match.homeTeamEntry.team.name,
-        city: match.homeTeamEntry.team.city,
-        logoUrl: match.homeTeamEntry.team.logoUrl,
-        calendarAccent: match.homeTeamEntry.team.calendarAccent,
-      },
-      away: {
-        slug: match.awayTeamEntry.team.slug,
-        name: match.awayTeamEntry.team.name,
-        city: match.awayTeamEntry.team.city,
-        logoUrl: match.awayTeamEntry.team.logoUrl,
-        calendarAccent: match.awayTeamEntry.team.calendarAccent,
-      },
+      home: matchTeams.get(match.homeTeamEntryId)!,
+      away: matchTeams.get(match.awayTeamEntryId)!,
     }),
   );
 
@@ -431,6 +438,6 @@ export async function getDivisionPage(
     teams,
     matches,
     statistics,
-    playoffs: (await prisma.playoff.findMany({where:{divisionId:division.id,published:true},include:playoffInclude})).map(playoffView),
+    playoffs: playoffs.map(playoffView),
   };
 }

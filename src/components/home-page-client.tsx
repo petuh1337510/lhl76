@@ -1,4 +1,5 @@
 "use client";
+import { createHomeRefresh } from "@/lib/home-refresh";
 import { useBroadcastBoundaryClock } from "@/components/broadcast-clock";
 import { broadcastTiming, broadcastStatusLabel, type BroadcastStatus } from "@/lib/broadcast-status";
 import { RecentMatchLink } from "@/components/recent-match-link";
@@ -263,63 +264,51 @@ export default function Home({ initialMatches, initialSummary, initialNow }: { i
     homepageContent: HomepageItem[];
     laureates: Array<{ id:string; category:string; title:string; name:string; teamName:string | null; season:string | null; imageUrl:string | null; link:string | null }>;
   } | null>(initialSummary);
-  const hasLive = databaseMatches.some((match) => match.status === "LIVE");
-  const [refreshFailed, setRefreshFailed] = useState(false);
-  const [retry, setRetry] = useState(0);
+  // A history refresh supplies new server props without remounting this client.
   useEffect(() => {
-    let active = true;
-    let pending = false;
-    let controller: AbortController | undefined;
-    let lastSummaryRefresh = Date.now();
-    const refresh = async () => {
-      if (document.visibilityState !== "visible" || pending) return;
-      pending = true;
-      controller = new AbortController();
-      const timeout = setTimeout(() => controller?.abort(), 15000);
-      const refreshSummary = Date.now() - lastSummaryRefresh >= 300_000 || !initialSummary;
-      try {
-      const [items, summary] = await Promise.all([
-      fetch("/api/public/home-matches", { cache: "no-store", signal: controller.signal }).then((response) => {
-        if (!response.ok) throw new Error("Матчи временно недоступны");
-        return response.json();
-      }),
-      fetch(refreshSummary ? "/api/public/home-summary" : "/api/public/home-summary?live=1", { cache: "no-store", signal: controller.signal }).then((response) => {
-        if (!response.ok) throw new Error("Данные главной временно недоступны");
-        return response.json();
-      }),
-    ]);
-      if (active) {
+    setDatabaseMatches(initialMatches);
+    setHomeSummary(initialSummary);
+    setNow(Date.parse(initialNow));
+  }, [initialMatches, initialSummary, initialNow]);
+  const hasLive = databaseMatches.some((match) => match.status === "LIVE");
+  type Summary = NonNullable<typeof homeSummary>;
+  const [feed, setFeed] = useState<Pick<Summary, "broadcasts" | "serverTime">>(() => ({
+    broadcasts: initialSummary?.broadcasts ?? [], serverTime: initialSummary?.serverTime,
+  }));
+  const [failures, setFailures] = useState({ matches: false, summary: false });
+  const refreshFailed = failures.matches || failures.summary;
+  const [retry, setRetry] = useState(0);
+  const hasBroadcasts = useRef(Boolean(initialSummary?.broadcasts?.length));
+  useEffect(() => {
+    const poll = createHomeRefresh<any, Summary, Summary["broadcasts"][number]>({
+      matches(items) {
         setDatabaseMatches(items);
         setNow(Date.now());
-        if (summary) {
-          setHomeSummary((current) => ({ ...current, ...summary }));
-          if (refreshSummary) lastSummaryRefresh = Date.now();
-        }
         setContentState("ready");
-        setRefreshFailed(false);
-        const firstDivision = summary?.divisions?.slice().sort((a:any,b:any)=>divisionOrder(a.name)-divisionOrder(b.name))[0]?.name;
-        if (firstDivision) {
-          setLeadersDivision((current) => summary.divisions.some((item: any) => item.name === current) ? current : firstDivision);
-        }
-      }
-      } catch { if (active) { setRefreshFailed(true); setContentState("error"); } }
-      finally { clearTimeout(timeout); pending = false; }
+      },
+      summary(data) {
+        setHomeSummary(data);
+        const first = data.divisions.slice().sort((a, b) => divisionOrder(a.name) - divisionOrder(b.name))[0];
+        if (first) setLeadersDivision(current => data.divisions.some(item => item.name === current) ? current : first.name);
+      },
+      broadcasts(broadcasts, serverTime) {
+        hasBroadcasts.current = broadcasts.length > 0;
+        setFeed({ broadcasts, serverTime });
+      },
+      failed(source, failed) {
+        if (source === "matches" && failed) setContentState("error");
+        setFailures(current => current[source] === failed ? current : { ...current, [source]: failed });
+      },
+    }, Boolean(initialSummary) && !retry, hasBroadcasts.current);
+    const refresh = () => {
+      if (document.visibilityState === "visible") poll.refresh();
     };
-    // VK must not delay the first HTML response or hide already loaded league data.
-    const broadcastController = new AbortController();
-    if (initialSummary?.broadcastsDeferred) {
-      fetch("/api/public/home-summary?live=1", { cache: "no-store", signal: broadcastController.signal })
-        .then(response => response.ok ? response.json() : null)
-        .then(summary => { if (active && summary) setHomeSummary(current => ({ ...current, ...summary, broadcastsDeferred: false })); })
-        .catch(() => { /* The regular refresh retries without blocking the page. */ });
-    }
-    if (retry || !initialSummary) void refresh();
+    if (retry || !initialSummary) refresh();
+    else if (initialSummary.broadcastsDeferred && !hasBroadcasts.current) void poll.broadcasts();
     const timer = setInterval(refresh, hasLive ? 10_000 : 30_000);
     document.addEventListener("visibilitychange", refresh);
     return () => {
-      active = false;
-      controller?.abort();
-      broadcastController.abort();
+      poll.stop();
       clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
@@ -374,8 +363,8 @@ export default function Home({ initialMatches, initialSummary, initialNow }: { i
     buttonLabel:featureMatch.status === "LIVE" ? "ОТКРЫТЬ ОНЛАЙН" : "ОТКРЫТЬ МАТЧ",
     duration:7000, homeLogoUrl:featureMatch.homeLogoUrl, awayLogoUrl:featureMatch.awayLogoUrl, live:featureMatch.status === "LIVE",
   });
-  const broadcastNow = useBroadcastBoundaryClock(homeSummary?.serverTime ?? Date.parse(initialNow), homeSummary?.broadcasts ?? []);
-  const homeBroadcasts = (homeSummary?.broadcasts ?? []).map(item => broadcastNow ? { ...item, ...broadcastTiming({ ...item,
+  const broadcastNow = useBroadcastBoundaryClock(feed.serverTime ?? Date.parse(initialNow), feed.broadcasts);
+  const homeBroadcasts = feed.broadcasts.map(item => broadcastNow ? { ...item, ...broadcastTiming({ ...item,
     match: item.matchStatus ? { startsAt: item.startsAt, status: item.matchStatus } : null }, broadcastNow) } : item);
   const featureBroadcast = homeBroadcasts.find((item) => item.isLive);
   if (featureBroadcast && heroSlides.length < 3) heroSlides.push({
@@ -398,7 +387,7 @@ export default function Home({ initialMatches, initialSummary, initialNow }: { i
     <>
       <PublicSiteHeader />
       <main className="homePage">
-        {refreshFailed && <div className="publicRefreshNotice" role="status"><span>Не удалось обновить данные. Ранее загруженные материалы сохранены.</span><button onClick={() => { setRefreshFailed(false); setRetry(value => value + 1); }}>Повторить</button></div>}
+        {refreshFailed && <div className="publicRefreshNotice" role="status"><span>Не удалось обновить данные. Ранее загруженные материалы сохранены.</span><button onClick={() => { setRetry(value => value + 1); }}>Повторить</button></div>}
         {contentState === "loading" && !heroSlides.length
           ? <section className="homeMediaHero homeMediaHeroLoading" aria-label="Загружаем главные материалы"><i /><i /><i /></section>
           : <HomeHeroCarousel slides={heroSlides} />}
@@ -666,7 +655,7 @@ export default function Home({ initialMatches, initialSummary, initialNow }: { i
           </div>
         </section>:null}
 
-        {(homeSummary?.broadcasts ?? []).length > 0 ? <section className="homeBroadcasts" id="broadcasts">
+        {feed.broadcasts.length > 0 ? <section className="homeBroadcasts" id="broadcasts">
           <div className="shell section">
             <Title text="ТРАНСЛЯЦИИ" href="/broadcasts" link="ВСЕ ВИДЕО →" />
             <div className="homeBroadcastGrid">

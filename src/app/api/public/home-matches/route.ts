@@ -4,6 +4,17 @@ import { homeMatchDateRange } from "@/lib/home-match-carousel";
 
 export const dynamic = "force-dynamic";
 
+const matchDate = new Intl.DateTimeFormat("ru-RU", {
+  day: "2-digit",
+  month: "2-digit",
+  timeZone: "Europe/Moscow",
+});
+const matchTime = new Intl.DateTimeFormat("ru-RU", {
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZone: "Europe/Moscow",
+});
+
 export async function GET() {
   const { from, until } = homeMatchDateRange(new Date());
   const activeSeason = await prisma.season.findFirst({
@@ -11,6 +22,7 @@ export async function GET() {
     orderBy: { startsAt: "desc" },
     select: { id: true },
   });
+  const team = { select: { name: true, slug: true, logoUrl: true } };
   const matches = await prisma.match.findMany({
     where: {
       status: { in: ["LIVE", "SCHEDULED", "FINAL"] },
@@ -19,11 +31,13 @@ export async function GET() {
         ? { division: { competition: { seasonId: activeSeason.id } } }
         : {}),
     },
-    include: {
-      division: true,
-      venue: true,
-      homeTeamEntry: { include: { team: true } },
-      awayTeamEntry: { include: { team: true } },
+    select: {
+      slug: true, status: true, startsAt: true, isPlayoff: true, resultType: true,
+      homeTeamEntryId: true, awayTeamEntryId: true, homeScore: true, awayScore: true, protocolData: true,
+      division: { select: { name: true } },
+      venue: { select: { name: true } },
+      homeTeamEntry: { select: { team } },
+      awayTeamEntry: { select: { team } },
     },
     orderBy: { startsAt: "asc" },
   });
@@ -45,20 +59,8 @@ export async function GET() {
         startsAt: date?.toISOString() ?? null,
         isPlayoff: match.isPlayoff,
         division: match.division.name,
-        date: date
-          ? new Intl.DateTimeFormat("ru-RU", {
-              day: "2-digit",
-              month: "2-digit",
-              timeZone: "Europe/Moscow",
-            }).format(date)
-          : "Дата уточняется",
-        time: date
-          ? new Intl.DateTimeFormat("ru-RU", {
-              hour: "2-digit",
-              minute: "2-digit",
-              timeZone: "Europe/Moscow",
-            }).format(date)
-          : "—",
+        date: date ? matchDate.format(date) : "Дата уточняется",
+        time: date ? matchTime.format(date) : "—",
         venue: match.venue?.name || "Место уточняется",
         home: match.homeTeamEntry.team.name,
         homeSlug: match.homeTeamEntry.team.slug,

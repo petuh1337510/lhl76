@@ -10,7 +10,7 @@ vi.mock("next/cache", () => ({ unstable_cache: (fn: (...args: unknown[]) => Prom
     const result = await fn(...args); json = JSON.stringify(result); return result;
   };
 } }));
-import { getPublicBroadcasts } from "./public-broadcasts";
+import { getPublicBroadcastFeed, getPublicBroadcasts } from "./public-broadcasts";
 beforeEach(() => { m.reset(); m.matches.mockResolvedValue([]); m.findMany.mockReset().mockResolvedValue([]); vi.stubEnv("VK_API_ACCESS_TOKEN", "test-only"); vi.stubEnv("VK_VIDEO_OWNER_ID", "-123"); });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 describe("public broadcasts used by the homepage", () => {
@@ -64,6 +64,6 @@ describe("public broadcasts used by the homepage", () => {
   it("keeps published manual broadcasts when VK is temporarily unavailable", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("timeout")));
     m.findMany.mockResolvedValue([{ id: "local", slug: "local", title: "Manual", description: null, videoUrl: "https://vkvideo.ru/video-123_3", imageUrl: null, startsAt: new Date(3000), isLive: false, isPublished: true }]);
-    expect((await getPublicBroadcasts())[0].title).toBe("Manual");
+    expect(await getPublicBroadcastFeed()).toMatchObject({ broadcastsUnavailable: true, broadcasts: [{ title: "Manual" }] });
   });
 });

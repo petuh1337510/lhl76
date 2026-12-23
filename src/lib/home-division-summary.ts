@@ -1,34 +1,30 @@
 import "server-only";
+import { publicPlayerStats } from "./public-player-stats";
 import { compactHomeLeaders } from "./home-leaders";
 
 import { calculateStandings } from "@/lib/domain/standings";
 import { calculateGoalieMetrics } from "@/lib/domain/goalie-statistics";
 import { goalieStatisticKey } from "@/lib/domain/match-goalies";
-import { getGoalieProtocolStatistics, goalieStatisticsFor } from "@/lib/goalie-protocol-statistics";
+import { type getDivisionGoalieStatistics, goalieStatisticsFor } from "@/lib/goalie-protocol-statistics";
 import { prisma } from "@/lib/prisma";
 import type { DivisionPlayerStatistic, DivisionTeam } from "@/lib/division-page";
 
 /** Only the standings and player fields shown on the homepage. */
-export async function getHomeDivisionSummary(divisionId: string): Promise<{
+export async function getHomeDivisionSummary(
+  divisionId: string,
+  goalies: ReturnType<typeof getDivisionGoalieStatistics>,
+): Promise<{
   teams: DivisionTeam[];
   leaders: DivisionPlayerStatistic[];
 }> {
-  const [division, goalieProtocols] = await Promise.all([prisma.division.findUnique({
+  const [division, byDivision] = await Promise.all([prisma.division.findUnique({
     where: { id: divisionId },
     select: {
       teamEntries: {
         select: {
           id: true,
           team: { select: { slug: true, name: true, city: true, logoUrl: true } },
-          playerStats: {
-            where: { player: { deletedAt: null } },
-            select: {
-              playerId: true, games: true, goals: true, assists: true,
-              penaltyMinutes: true, goalieGames: true, goalieSeconds: true,
-              shotsAgainst: true, goalieGoalsAgainst: true,
-              player: { select: { slug: true, lastName: true, firstName: true, position: true, photoUrl: true } },
-            },
-          },
+          playerStats: publicPlayerStats,
         },
       },
       matches: {
@@ -40,8 +36,9 @@ export async function getHomeDivisionSummary(divisionId: string): Promise<{
         },
       },
     },
-  }), getGoalieProtocolStatistics({ divisionId })]);
+  }), goalies]);
   if (!division) return { teams: [], leaders: [] };
+  const goalieProtocols = byDivision.get(divisionId);
   const teamNames = new Map(division.teamEntries.map((entry) => [entry.id, entry.team.name]));
 
   const results = division.matches.map((match) => {
@@ -105,7 +102,7 @@ export async function getHomeDivisionSummary(divisionId: string): Promise<{
   });
   const leaders: DivisionPlayerStatistic[] = division.teamEntries.flatMap((entry) =>
     entry.playerStats.map((stat) => {
-      const totals = goalieStatisticsFor(stat, goalieProtocols.get(goalieStatisticKey(entry.id, stat.playerId)));
+      const totals = goalieStatisticsFor(stat, goalieProtocols?.get(goalieStatisticKey(entry.id, stat.playerId)));
       const goalie = calculateGoalieMetrics(totals.goalieSeconds, totals.shotsAgainst ?? 0, totals.goalieGoalsAgainst);
       return {
         key: `${entry.id}-${stat.playerId}`,

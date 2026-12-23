@@ -1,4 +1,5 @@
 import "server-only";
+import { publicPlayerStats } from "./public-player-stats";
 
 import { prisma } from "@/lib/prisma";
 import { getPlayerSuspensionStates } from "@/lib/player-suspensions";
@@ -148,7 +149,7 @@ export async function getTeamProfile(
               },
             },
           },
-          playerStats: { where: { player: { deletedAt: null } }, include: { player: true } },
+          playerStats: publicPlayerStats,
           homeMatches: {
             include: {
               venue: true,

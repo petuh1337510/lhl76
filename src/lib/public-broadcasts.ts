@@ -38,12 +38,17 @@ export async function getBroadcastCatalogue() {
   return { ...vk, items, serverTime: now };
 }
 
-export async function getPublicBroadcasts(limit = 100) {
+export async function getPublicBroadcastFeed(limit = 100) {
   const catalogue = await getBroadcastCatalogue();
-  return catalogue.items.filter(item => item.isPublished && item.available !== false).slice(0, limit).map(item => ({
+  const broadcasts = catalogue.items.filter(item => item.isPublished && item.available !== false).slice(0, limit).map(item => ({
     id: item.id, slug: item.slug, title: item.title, description: item.description,
     videoUrl: item.videoUrl, imageUrl: item.imageUrl, startsAt: item.startsAt, endsAt: item.endsAt,
     publishedAt: item.publishedAt, matchStatus: item.matchStatus, status: item.status, isLive: item.isLive,
   }));
+  return { broadcasts, broadcastsUnavailable: catalogue.configured && !catalogue.available };
+}
+
+export async function getPublicBroadcasts(limit = 100) {
+  return (await getPublicBroadcastFeed(limit)).broadcasts;
 }
 export type PublicBroadcast = Awaited<ReturnType<typeof getPublicBroadcasts>>[number];

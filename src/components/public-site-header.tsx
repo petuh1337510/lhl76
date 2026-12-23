@@ -4,6 +4,7 @@ import { PublicImage } from "@/components/public-image";
 
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { UiIcon } from "@/components/ui-icon";
 import { createContext, useContext, useEffect, useRef } from "react";
 import { usePublicLocation } from "@/components/use-public-url-state";
@@ -20,6 +21,28 @@ const vkUrl = "https://vk.ru/lhl76";
 const SiteContext = createContext<PublicSiteContext | null>(null);
 const AdminNameContext = createContext<string | null>(null);
 export function PublicSiteProvider({ context, adminName = null, children }: { context: PublicSiteContext | null; adminName?: string | null; children: React.ReactNode }) {
+  const router = useRouter();
+  useEffect(() => {
+    // Next restores the previous route tree on Back/Forward, even for dynamic pages.
+    // Wait until the history transition has selected the destination before refreshing.
+    let frame = 0;
+    const restore = () => {
+      cancelAnimationFrame(frame);
+      const path = window.location.pathname;
+      if (path !== "/" && !/^\/(competition|team|match)\//.test(path)) return;
+      frame = requestAnimationFrame(() => {
+        if (window.location.pathname === path) router.refresh();
+      });
+    };
+    const show = (event: PageTransitionEvent) => { if (event.persisted) restore(); };
+    window.addEventListener("popstate", restore);
+    window.addEventListener("pageshow", show);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("popstate", restore);
+      window.removeEventListener("pageshow", show);
+    };
+  }, [router]);
   return <SiteContext.Provider value={context}><AdminNameContext.Provider value={adminName}>{children}</AdminNameContext.Provider></SiteContext.Provider>;
 }
 function usePublicSiteContext() { return useContext(SiteContext); }

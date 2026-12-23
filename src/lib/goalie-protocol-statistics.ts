@@ -5,7 +5,7 @@ import { aggregateMatchGoalies, type GoalieProtocolStatistic } from "@/lib/domai
 import { matchClockResolver } from "@/lib/domain/match-clock";
 import { prisma } from "@/lib/prisma";
 
-export async function getGoalieProtocolStatistics(scope: Prisma.MatchWhereInput, playerId?: string) {
+async function loadGoalieMatches(scope: Prisma.MatchWhereInput, playerId?: string) {
   const matches = await prisma.match.findMany({
     where: {
       ...scope,
@@ -16,6 +16,7 @@ export async function getGoalieProtocolStatistics(scope: Prisma.MatchWhereInput,
         : { path: ["goalieStints"], not: [] },
     },
     select: {
+      divisionId: true,
       status: true,
       resultType: true,
       isPlayoff: true,
@@ -32,14 +33,30 @@ export async function getGoalieProtocolStatistics(scope: Prisma.MatchWhereInput,
       penaltyShots: { where: { phase: "SHOOTOUT", scored: true }, select: { teamEntryId: true } },
     },
   });
-  return aggregateMatchGoalies(matches.map(({ penaltyShots, legacyEvents, ...match }) => {
+  return matches.map(({ penaltyShots, legacyEvents, ...match }) => {
     const clock = matchClockResolver(match.protocolData, legacyEvents);
     return {
       ...match,
       goals: match.goals.map(goal => ({ ...goal, clockSeconds: clock(goal.clockSeconds, goal.teamEntryId, goal.scorerId, "Гол") })),
       shootoutGoals: penaltyShots,
     };
-  }));
+  });
+}
+
+export async function getGoalieProtocolStatistics(scope: Prisma.MatchWhereInput, playerId?: string) {
+  return aggregateMatchGoalies(await loadGoalieMatches(scope, playerId));
+}
+
+export async function getDivisionGoalieStatistics(divisionIds: string[]) {
+  const matches = await loadGoalieMatches({ divisionId: { in: divisionIds } });
+  // Keep the original division boundary even for inconsistent historical entries.
+  const groups = new Map<string, typeof matches>();
+  for (const match of matches) {
+    const group = groups.get(match.divisionId);
+    if (group) group.push(match);
+    else groups.set(match.divisionId, [match]);
+  }
+  return new Map(Array.from(groups, ([id, group]) => [id, aggregateMatchGoalies(group)]));
 }
 
 export function goalieStatisticsFor(stored: { goalieGames: number; goalieSeconds: number; goalieGoalsAgainst: number; shotsAgainst: number }, protocol?: GoalieProtocolStatistic) {
